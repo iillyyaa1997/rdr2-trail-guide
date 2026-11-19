@@ -183,9 +183,11 @@ void tick(const Vector3& me, float mySpeed) {
     }
     if (t >= g_nextLog) {
         g_nextLog = t + 5000;
-        TG_INFO("pacer: cart at %.1f %.1f, %.1f m/s (set %.1f), %.0f m ahead of Arthur, %d track points, team %d, task %d",
+        // the game's own GPS length to the waypoint next to it: falling as fast as Arthur rides = on the red line
+        TG_INFO("pacer: cart at %.1f %.1f, %.1f m/s (set %.1f), %.0f m ahead of Arthur, %d track points, team %d, task %d, gps %d m",
                 c.x, c.y, ENTITY::GET_ENTITY_SPEED(g_cart), g_speedSet, dist2d(c, me), int(g_crumbs.size()), g_teamCount,
-                TASK::GET_SCRIPT_TASK_STATUS(g_driver, MISC::GET_HASH_KEY("SCRIPT_TASK_VEHICLE_DRIVE_TO_DESTINATION"), true));
+                TASK::GET_SCRIPT_TASK_STATUS(g_driver, MISC::GET_HASH_KEY("SCRIPT_TASK_VEHICLE_DRIVE_TO_DESTINATION"), true),
+                PATH::GET_GPS_BLIP_ROUTE_FOUND() ? PATH::GET_GPS_BLIP_ROUTE_LENGTH() : -1);
     }
     if (!g_everMoved && dist2d(c, g_spawnPos) > 3.0f) g_everMoved = true;
     if (g_speedSet < 1.0f) {  // waiting for Arthur on purpose: not a cart that cannot move

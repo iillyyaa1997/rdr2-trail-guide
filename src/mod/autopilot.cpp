@@ -388,19 +388,23 @@ static void reinsDrive(Entity horse, Mode mode) {
         float fx = -std::sin(hr), fy = std::cos(hr);
         // ~2 s of travel at speed: at 8.9 m/s a hit 15 m ahead came too late for a trot (18.11)
         float start = mode == Mode::Wagon ? 3.5f : 1.8f, len = 3.0f + vNow * (vNow > 6.0f ? 2.0f : 1.2f);
-        Vector3 a(hp.x + fx * start, hp.y + fy * start, hp.z + 0.3f);
-        Vector3 b(hp.x + fx * (start + len), hp.y + fy * (start + len), hp.z + 0.3f);
+        // at the horse's chest, not 0.3 m: the low ray met the ground on every rise and the horse was reined in as if at
+        // a wall (19.11 «как будто врезается куда-то»)
+        Vector3 a(hp.x + fx * start, hp.y + fy * start, hp.z + 1.0f);
+        Vector3 b(hp.x + fx * (start + len), hp.y + fy * (start + len), hp.z + 1.0f);
         int sh = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, 1 | 2 | 4 | 16, horse, 7);
         BOOL hit = false;
         Vector3 end, normal;
         Entity what = 0;
         SHAPETEST::GET_SHAPE_TEST_RESULT(sh, &hit, &end, &normal, &what);
+        if (hit && normal.z > 0.55f) hit = false;  // ground that faces up is a slope to ride, not an obstacle
         if (hit) {
             if (t >= R.blockedUntil)
                 TG_DEBUG("look-ahead: something %.0f m ahead at %.1f m/s (entity %d, model 0x%08X)", dist(hp, end), vNow, what,
                          what ? ENTITY::GET_ENTITY_MODEL(what) : 0);
             R.blockedUntil = t + 1500;
-            if (vNow > 6.0f && t >= R.coastUntil) R.coastUntil = t + 400;  // shed speed at once, not only stop tapping
+            // only something about a second away is worth letting the stick go; further off the gait just drops
+            if (vNow > 6.0f && dist(hp, end) < vNow * 1.1f && t >= R.coastUntil) R.coastUntil = t + 300;
         }
     }
     bool blockedAhead = t < R.blockedUntil;
@@ -440,10 +444,14 @@ static void reinsDrive(Entity horse, Mode mode) {
     // moment — the horse or the team eases off by itself
     if (t < R.brakeUntil) {
         PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseStop, 1.0f);
-    } else if (v > vt * 1.25f + 0.5f && t >= R.nextBrake) {
-        R.brakeUntil = t + S.brakeMs;
-        R.coastUntil = t + (mode == Mode::Wagon ? 400 : 250);
-        R.nextBrake = t + 800;
+    } else if (mode == Mode::Wagon ? v > vt * 1.25f + 0.5f : v > vt * 1.6f + 0.5f) {
+        // a horse a little too fast just gets no more taps and eases off by itself: letting the stick go every 0.8 s
+        // jerked it to a near stop like a collision (19.11); only a wagon (it tips) is reined in
+        if (t >= R.nextBrake) {
+            R.brakeUntil = t + S.brakeMs;
+            if (mode == Mode::Wagon) R.coastUntil = t + 400;
+            R.nextBrake = t + 800;
+        }
     }
     if (t < R.coastUntil) {
         ud = 0;
@@ -488,6 +496,16 @@ static void collectThreats(std::vector<Ped>& out, float range);
 static void begin(Mode m, const Vector3& target) {
     Ped pl = player();
     g_mode = m;
+    // started while already riding fast: keep that pace instead of reining a gallop back to a trot (19.11: «когда я
+    // бегу на лошади, включаю автопилот, он как будто врезается куда-то»)
+    if (m == Mode::Horse && alive(g_horse)) {
+        float v = ENTITY::GET_ENTITY_SPEED(g_horse);
+        int pace = v > 6.5f ? 2 : (v > 2.5f ? 1 : -1);
+        if (pace > g_stepNow[int(m)]) {
+            TG_INFO("started at %.1f m/s: speed step %d -> %d", v, g_stepNow[int(m)] + 1, pace + 1);
+            g_stepNow[int(m)] = pace;
+        }
+    }
     g_target = target;
     g_legScale = 1.0f;
     g_leg = nextLeg(pos(pl));
