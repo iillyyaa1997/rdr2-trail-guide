@@ -3,8 +3,10 @@
 Status: ✅ works in game (checked, date) · 🟡 built, partly checked · ⬜ built, not checked yet · 🚫 not possible / dropped
 
 ## Start and stop
-- ✅ Start/stop toward the map waypoint with one press (keyboard K checked 17.11 with a real waypoint; gamepad D-pad left
-  read through XInput, not pressed on a real pad yet ⬜)
+- ✅ Start/stop toward the map waypoint: keyboard K (checked 17.11 with a real waypoint); gamepad D-pad down twice
+  within 400 ms, one press still shows the cores (0.1.5; ⬜ the double press on his pad is still to be checked)
+- ✅ Buttons count only in free play: not in the pause menu, the cooking list, the satchel, a shop, without control or
+  in a scene (0.1.6; two presses down in the cooking menu started it on 19.11)
 - ✅ Without a waypoint: notice «Автопилот: сначала поставь метку на карте» (code path; the text shows like the others)
 - ✅ Short notices top left, 3 s, Russian/English by the game's language
 - ✅ Stops when you move: WASD (checked 17.11) or the left stick past half for a quarter second (XInput, ⬜ real pad)
@@ -22,6 +24,11 @@ Status: ✅ works in game (checked, date) · 🟡 built, partly checked · ⬜ b
   river bank (18.11); on foot 470 m at a sprint (6.8 m/s) to the end (18.11)
 - ✅ Follows roads (the game's road network for wagons) while a road near Arthur heads toward the waypoint; across
   country otherwise. The GPS line itself cannot be read, so it is not exactly the game's route
+- ✅ Road pacer (0.1.5): on a main road an invisible cart driven by the game's own driver goes ahead along the road route
+  and the horse follows its track (Valentine ↔ Emerald Ranch, gallop 4.5 min / trot 8.8 min, 19.11); waits for Arthur,
+  hands over 150 m before the waypoint or when stuck
+- 🟡 Smoother start at speed (0.1.6): keeps the pace it was started at, no reining a horse slightly too fast (⬜ his
+  check in game)
 - ✅ Careful gallop: a trot on bends, among trees and rocks and where no path is found (a gallop there threw Arthur 3
   times on 18.11 before this); the last 100 m at a trot. A fall at speed on rough ground can still happen — then the
   autopilot stops with «ты не в седле»

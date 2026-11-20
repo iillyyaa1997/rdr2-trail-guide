@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.6 — 2026-11-20
+- Smoother at speed: started at a trot or a gallop the horse keeps that pace; a horse a little faster than the chosen
+  gait is no longer reined in (letting the stick go jerked it like a collision); the look-ahead ray at chest height
+  ignores ground that faces up and lets the stick go only for something about a second away.
+- Buttons count only in free play: not in the pause menu, a UI menu (the cooking list, the satchel, a shop), without
+  control or in a scene (two presses of D-pad down in the cooking menu started the autopilot on 19.11). Presses in a
+  menu do not pair with later ones.
+
 ## 0.1.5 — 2026-11-19
 - Start/stop: a double press of D-pad down (one press still shows the cores); TogglePresses / TogglePressGapMs.
 - Roads like the GPS line: an invisible cart driven by the game's own driver goes ahead along the road route to the
