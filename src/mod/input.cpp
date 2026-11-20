@@ -250,6 +250,36 @@ void poll() {
     g_speedNow = step(g_speed, g_buttons, t);
     if (InterlockedExchange(&g_keyToggle, 0)) g_toggleNow = true;
     if (InterlockedExchange(&g_keySpeed, 0)) g_speedNow = true;
+    // the buttons count only while Arthur is in free play: in a menu (the cooking list at the fire, the satchel, a shop,
+    // the map) the D-pad moves through the list and two presses down started the autopilot (19.11); a press made in a
+    // menu does not pair with one made after it either
+    Ped pl = PLAYER::PLAYER_PED_ID();
+    bool uiapp = UIAPPS::IS_ANY_UIAPP_ACTIVE();
+    // not checked in game yet: if some UI app counts as active in plain free roam (Arthur moving under control), that
+    // check would block the buttons for good - it is dropped for the session the first time that is seen
+    static bool uiappTrusted = true;
+    if (uiapp && uiappTrusted && PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()) &&
+        ENTITY::GET_ENTITY_SPEED(PED::IS_PED_ON_MOUNT(pl) ? PED::GET_MOUNT(pl) : pl) > 2.0f) {
+        uiappTrusted = false;
+        TG_INFO("input: a UI app is active while Arthur moves under control - that check is off for this session");
+    }
+    const char* busy = HUD::IS_PAUSE_MENU_ACTIVE()                         ? "pause menu"
+                       : (uiapp && uiappTrusted)                           ? "a menu"
+                       : !PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()) ? "no control"
+                       : PED::IS_PED_USING_ANY_SCENARIO(pl)                 ? "a scene (cooking, sitting)"
+                                                                            : nullptr;
+    bool free = !busy;
+    static int busySince = 0;
+    if (!free) {
+        if ((g_toggleNow || g_speedNow) && busy) TG_DEBUG("input: a press ignored (%s)", busy);
+        if (!busySince) busySince = t;
+        g_toggleNow = g_speedNow = false;
+        g_toggle.count = 0;
+    } else if (busySince) {
+        if (t - busySince > 300) TG_DEBUG("input: free again after %d ms in a menu or a scene", t - busySince);
+        busySince = 0;
+        g_toggle.count = 0;
+    }
     if (g_fakeToggle) { g_toggleNow = true; g_fakeToggle = false; }
     if (g_fakeSpeed) { g_speedNow = true; g_fakeSpeed = false; }
     g_move = g_stick;
