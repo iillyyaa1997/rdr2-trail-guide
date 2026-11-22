@@ -22,11 +22,14 @@ Status: ✅ works in game (checked, date) · 🟡 built, partly checked · ⬜ b
 - ✅ Driving a wagon or a coach: the same reins (CART01, 4.5–5 m/s at the middle speed, 17.11)
 - ✅ Long trips: Strawberry → Dakota River 1385 m at the gallop step in 9.5 min, no falls, detours around rocks and the
   river bank (18.11); on foot 470 m at a sprint (6.8 m/s) to the end (18.11)
-- ✅ Follows roads (the game's road network for wagons) while a road near Arthur heads toward the waypoint; across
-  country otherwise. The GPS line itself cannot be read, so it is not exactly the game's route
-- ✅ Road pacer (0.1.5): on a main road an invisible cart driven by the game's own driver goes ahead along the road route
-  and the horse follows its track (Valentine ↔ Emerald Ranch, gallop 4.5 min / trot 8.8 min, 19.11); waits for Arthur,
-  hands over 150 m before the waypoint or when stuck
+- ✅ Follows the game's GPS line (0.1.7): the red route to the waypoint, read point by point from the game
+  (_FIND_CLOSEST_GPS_POSITION, the whole route); a new route when the game redraws it; legs where it ends short of
+  the waypoint. Test rides 22.11: west of Valentine → Mount Hagen (winding forest and mountain trail, 949 m straight)
+  in 4 min 11 s, Valentine → Cornwall Kerosene & Tar in 2.5 min at the gallop, both on the line the whole way, no
+  detours (⬜ his ride)
+- ✅ Without a GPS line (no route yet, a test target): road legs while a road near Arthur heads toward the target;
+  across country otherwise
+- ❌ Road pacer (0.1.5–0.1.6, an invisible AI cart ahead): removed in 0.1.7, on 22.11 the cart no longer set off
 - 🟡 Smoother start at speed (0.1.6): keeps the pace it was started at, no reining a horse slightly too fast (⬜ his
   check in game)
 - ✅ Careful gallop: a trot on bends, among trees and rocks and where no path is found (a gallop there threw Arthur 3

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.7 — 2026-11-22
+- Follows the game's own GPS line: the horse (or the team) rides the red route to the waypoint point by point — the
+  same roads, bends and turns (GpsLine=1). The game gives the point of its route closest to any spot; the mod walks
+  the route ahead of Arthur in 12 m steps and walks it again when the game draws a new route.
+- The invisible pacer cart is gone (RoadPacer): on 22.11 it no longer set off at all and the horse went straight.
+- Where the line ends short of the waypoint (a waypoint off the road) the last stretch goes in legs as before.
+- Test rides 22.11: west of Valentine → Mount Hagen in 4 min 11 s (a winding mountain trail; 30 m steps cut its bends and
+  stood the horse against a rock, 12 m steps did not), Valentine → Cornwall Kerosene & Tar in 2.5 min at the gallop.
+
 ## 0.1.6 — 2026-11-20
 - Smoother at speed: started at a trot or a gallop the horse keeps that pace; a horse a little faster than the chosen
   gait is no longer reined in (letting the stick go jerked it like a collision); the look-ahead ray at chest height

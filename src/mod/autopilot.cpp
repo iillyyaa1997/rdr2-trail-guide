@@ -10,7 +10,7 @@
 #include "mod/game.h"
 #include "mod/input.h"
 #include "mod/lang.h"
-#include "mod/pacer.h"
+#include "mod/gpsline.h"
 #include "sdk/natives.gen.h"
 
 namespace tg::autopilot {
@@ -39,7 +39,7 @@ struct Settings {
     bool carefulGallop = true; // a trot on bends and among obstacles even at the gallop step
     bool lookAhead = true;     // a ray ahead slows the horse (or the team) before something solid
     bool noBucking = true;     // the horse may not buck Arthur off while the autopilot rides
-    bool pacer = true;         // follow an invisible AI cart that drives the game's road route (like the GPS line)
+    bool gpsLine = true;       // follow the game's GPS line (the red route to the waypoint) on horseback and in a wagon
     bool roads = true;         // legs along the road network when a road near Arthur heads to the target
     float roadReach = 40;      // a road this close counts as near
 };
@@ -77,7 +77,7 @@ void init(const KvFile& ini) {
     S.carefulGallop = ini.getBool("CarefulGallop", true);
     S.lookAhead = ini.getBool("LookAhead", true);
     S.noBucking = ini.getBool("NoBucking", true);
-    S.pacer = ini.getBool("RoadPacer", true);
+    S.gpsLine = ini.getBool("GpsLine", true);
     S.roads = ini.getBool("FollowRoads", true);
     S.roadReach = float(ini.getFloat("RoadReach", 40));
     if (S.padSteer) input::padHookInstall();
@@ -279,7 +279,7 @@ struct Reins {
 };
 static Reins R;
 static int g_postBrakeUntil = 0;  // a short pull on the reins after arriving
-static int g_nextPacerTry = 0;    // no main road near at the start: look again every 10 s while riding
+static int g_nextLineTry = 0;     // no GPS line yet (a route still being drawn): look again every 5 s while riding
 
 static float headingTo(const Vector3& from, const Vector3& to) {
     return std::atan2(-(to.x - from.x), to.y - from.y) * 57.2957795f;  // the game's heading: 0 north, 90 west
@@ -348,9 +348,9 @@ static void reinsPath(Entity horse, const Vector3& from) {
 
 static void reinsDrive(Entity horse, Mode mode) {
     Vector3 hp = pos(horse);
-    // on the cart's track (a road): straight at the next track point; off it (the start in a town, 18.11 Strawberry: the
-    // horse stood against a fence 18 m from the road) or after a miss, a navmesh path to that point
-    if (pacer::active() && dist2d(hp, g_leg) < 15.0f && g_tries == 0) {
+    // on the GPS line (a road): straight at the next line point; off it (the start in a town, 18.11 Strawberry: the horse
+    // stood against a fence 18 m from the road) or after a miss, a navmesh path to that point
+    if (gpsline::active() && gpsline::onLine(hp) && dist2d(hp, g_leg) < 25.0f && g_tries == 0 && now() >= g_detourUntil) {
         R.pts = {g_leg};
         R.idx = 0;
     } else {
@@ -409,7 +409,7 @@ static void reinsDrive(Entity horse, Mode mode) {
     }
     bool blockedAhead = t < R.blockedUntil;
     // a wagon off the road goes slowly: across a bank on a bend one tipped and threw Arthur out (18.11)
-    if (mode == Mode::Wagon && !g_roadLeg && !pacer::active()) step = 0;
+    if (mode == Mode::Wagon && !g_roadLeg && !gpsline::active()) step = 0;
     if (blockedAhead && step > (mode == Mode::Wagon ? 0 : 1)) step = mode == Mode::Wagon ? 0 : 1;
     // careful gallop: on a bend or where the path points come thick (woods, rocks) the horse goes at a trot — a gallop
     // there threw Arthur against a tree (18.11, the path is cut for a man, narrower than a horse)
@@ -418,7 +418,7 @@ static void reinsDrive(Entity horse, Mode mode) {
         int thick = 0;
         for (size_t i = R.idx; i < R.pts.size() && i < R.idx + 4; ++i)
             if (dist2d(hp, R.pts[i]) < 30.0f) ++thick;
-        bool blind = !pacer::active() && R.pts.size() <= 1;  // no path found: straight at the leg end, terrain unknown (threw Arthur, 18.11)
+        bool blind = !gpsline::active() && R.pts.size() <= 1;  // no path found: straight at the leg end, terrain unknown (threw Arthur, 18.11)
         bool last = dist2d(hp, g_target) < 100.0f;  // the last 100 m at a trot: the waypoint can sit on a ledge (18.11)
         if (bend > 20.0f || thick >= 3 || blind || last) step = 1;
     }
@@ -521,12 +521,7 @@ static void begin(Mode m, const Vector3& target) {
     g_armed = input::moveAmount() < 0.2f;
     g_ignored.clear();
     collectThreats(g_ignored, std::max(S.predatorRange, S.threatRange));
-    if ((m == Mode::Horse || m == Mode::Wagon) && S.pacer && S.roads && dist2d(pos(pl), g_target) > 150.0f &&
-        pacer::start(pos(pl), g_target)) {
-        Vector3 pt;
-        if (pacer::nextPoint(pos(pl), pt)) g_leg = pt;
-    }
-    g_nextPacerTry = now() + 10000;
+    g_nextLineTry = 0;  // the GPS line from the first tick (lineTick)
     issue();
     if (S.cinematic) {
         CAMERA::SET_CINEMATIC_MODE_ACTIVE(true);
@@ -547,7 +542,7 @@ static void end(const char* why, bool showNotice = true) {
     if (was == Mode::Horse && S.method[int(Mode::Horse)] == 4 && alive(g_horse)) TASK::CLEAR_PED_TASKS(g_horse, false, false);
     TASK::CLEAR_PED_TASKS(pl, false, false);
     input::padRelease();
-    pacer::stop();
+    gpsline::stop();
     if (g_cineOn) {
         CAMERA::SET_CINEMATIC_MODE_ACTIVE(false);
         g_cineOn = false;
@@ -631,6 +626,50 @@ static void logLine() {
             TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[0], true), TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[1], true),
             TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[2], true),
             g_horse ? TASK::GET_SCRIPT_TASK_STATUS(g_horse, kTasks[1], true) : -1, dog, input::describe().c_str());
+}
+
+// The GPS line: on horseback and in a wagon, to the map waypoint, the horse follows the red line point by point; the
+// line's start far off (Arthur away from any road) is reached by legs first; where the line ends short of the
+// waypoint (a waypoint off the road) or the route goes away, legs take over again
+static bool lineWanted() {
+    if ((g_mode != Mode::Horse && g_mode != Mode::Wagon) || !S.gpsLine) return false;
+    Vector3 w;  // the GPS route leads to the map waypoint: a test target elsewhere has no line
+    return waypoint(w) && dist2d(w, g_target) < 5.0f;
+}
+
+static void lineTick() {
+    Ped pl = player();
+    Vector3 me = pos(pl);
+    if (!gpsline::active()) {
+        if (now() < g_nextLineTry || !lineWanted() || dist2d(me, g_target) < 60.0f) return;
+        g_nextLineTry = now() + 5000;
+        if (!gpsline::start(me, g_target)) return;
+        reinsReset();
+    }
+    gpsline::tick(me);
+    bool end = gpsline::done(me), gone = gpsline::lost();
+    if (end || gone) {
+        TG_INFO("gps line: off (%s), legs from here", end ? "the line ends short of the waypoint" : "the route went away");
+        gpsline::stop();
+        g_nextLineTry = now() + (end ? 60000 : 5000);
+        g_leg = nextLeg(me);
+        g_legStart = dist2d(me, g_leg);
+        g_best = g_legStart;
+        reinsReset();
+        return;
+    }
+    Vector3 pt;
+    if (now() < g_detourUntil || !gpsline::nextPoint(me, pt)) return;  // a detour runs its course first
+    // the line's start far away (Arthur off the roads): a leg of LegLength toward it, the navmesh is only there near him
+    float d = dist2d(me, pt), len = std::max(60.0f, S.legLength);
+    if (d > len) {
+        Vector3 p(me.x + (pt.x - me.x) * len / d, me.y + (pt.y - me.y) * len / d, me.z);
+        pt = withGround(p, me.z);
+    }
+    if (dist2d(pt, g_leg) > 1.0f) {
+        g_leg = pt;
+        g_best = std::min(g_best, dist2d(me, g_leg));
+    }
 }
 
 static void tryStart() {
@@ -725,34 +764,7 @@ void tick() {
         nextBuckGuard = now() + 2000;
         PLAYER::SET_MIN_TIME_BEFORE_HORSE_BUCKING(g_horse, 10000);
     }
-    if (!pacer::active() && (g_mode == Mode::Horse || g_mode == Mode::Wagon) && S.pacer && S.roads &&
-        now() >= g_nextPacerTry && dist2d(pos(pl), g_target) > 300.0f) {
-        g_nextPacerTry = now() + 10000;
-        if (pacer::start(pos(pl), g_target)) {
-            Vector3 pt;
-            if (pacer::nextPoint(pos(pl), pt)) {
-                g_leg = pt;
-                reinsReset();
-            }
-        }
-    }
-    if (pacer::active()) {
-        Vector3 me0 = pos(pl);
-        Entity mover = g_mode == Mode::Horse && g_horse ? g_horse : (g_mode == Mode::Wagon && g_wagon ? g_wagon : pl);
-        pacer::tick(me0, ENTITY::GET_ENTITY_SPEED(mover));
-        Vector3 pt;
-        bool nearEnd = dist2d(me0, g_target) < 150.0f;
-        if (nearEnd || pacer::stuck()) {
-            TG_INFO("pacer: off (%s), legs from here", nearEnd ? "near the waypoint" : "the cart is stuck");
-            pacer::stop();
-            g_nextPacerTry = now() + 60000;
-            g_leg = nextLeg(me0);
-            g_legStart = dist2d(me0, g_leg);
-            reinsReset();
-        } else if (now() >= g_detourUntil && pacer::nextPoint(me0, pt)) {  // a detour runs its course first
-            g_leg = pt;
-        }
-    }
+    lineTick();
     if (g_mode == Mode::Horse && S.method[m] == 5 && alive(g_horse)) reinsDrive(g_horse, Mode::Horse);
     if (g_mode == Mode::Wagon && S.method[m] == 5 && exists(g_wagon)) reinsDrive(g_wagon, Mode::Wagon);
     if (now() < g_nextCheck) return;
@@ -763,6 +775,8 @@ void tick() {
         if (!waypoint(w)) return end("waypoint_gone");
         if (dist2d(w, g_target) > 5.0f) {
             g_target = withGround(w, pos(pl).z);
+            gpsline::stop();
+            g_nextLineTry = 0;
             g_leg = nextLeg(pos(pl));
             g_best = dist2d(pos(pl), g_leg);
             g_legStart = g_best;
@@ -782,7 +796,7 @@ void tick() {
     float legLeft = dist2d(me, g_leg);
     bool detour = now() < g_detourUntil && legLeft > 8.0f;  // a detour runs to its end (or 20 s) before the next leg
     // the next leg when this one is about two thirds done (short road legs must not be replaced at once, 18.11)
-    if (!pacer::active() && S.legLength > 0 && !detour && legLeft < std::max(10.0f, g_legStart * 0.35f) && dist2d(g_leg, g_target) > 1.0f) {
+    if (!gpsline::active() && S.legLength > 0 && !detour && legLeft < std::max(10.0f, g_legStart * 0.35f) && dist2d(g_leg, g_target) > 1.0f) {
         g_legScale = std::min(1.0f, g_legScale * 1.5f);  // a leg done: longer again, step by step
         g_leg = nextLeg(me);
         g_best = dist2d(me, g_leg);

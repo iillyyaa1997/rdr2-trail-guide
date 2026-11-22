@@ -12,8 +12,9 @@ moment you move the stick yourself.
 | Next speed (while it runs) | D-pad right | L |
 | Take over | move the left stick | W / A / S / D |
 
-The route follows roads where a road heads your way and goes across country around obstacles elsewhere; at the
-gallop step the horse still trots on bends and through woods.
+On horseback and in a wagon the route is the game's own red GPS line, the same roads and turns; where the line ends
+short of the waypoint, the last stretch goes across country around obstacles. At the gallop step the horse still
+trots on bends and through woods.
 
 Speeds: walk, trot, gallop on horseback; walk, run, sprint on foot; slow, medium, fast in a wagon. All buttons, keys
 and speeds are in `TrailGuide.ini`.
@@ -32,8 +33,9 @@ The game's cinematic camera works while it runs (or set `CinematicCamera=1` to t
 
 - Horses and wagons are steered through the left stick: the game ignores scripted travel tasks for a horse the player
   rides. With a gamepad the mod replaces the stick values the game reads through XInput, only while the autopilot runs.
-- The route is the mod's own (the game's GPS line cannot be read by scripts): roads where they head your way, across
-  country around obstacles elsewhere. At speed on rough ground Arthur can still fall off; the autopilot then stops.
+- The route is the game's GPS line, read point by point (`GpsLine=1`); on foot, and where there is no line, the mod
+  finds its own way: roads where they head your way, across country around obstacles elsewhere. At speed on rough
+  ground Arthur can still fall off; the autopilot then stops.
 - Tested on RDR2 1.0.1491.50 (Steam).
 
 ## Install
