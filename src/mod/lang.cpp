@@ -32,6 +32,7 @@ static const Row kRows[] = {
     {"horse.0", "шагом", "walk"},
     {"horse.1", "рысью", "trot"},
     {"horse.2", "галопом", "gallop"},
+    {"horse.3", "во весь опор", "flat out"},
     {"foot.0", "шагом", "walk"},
     {"foot.1", "бегом", "run"},
     {"foot.2", "во весь дух", "sprint"},

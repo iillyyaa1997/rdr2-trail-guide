@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8 — 2026-11-24
+- A fourth speed on horseback, flat out: the reins spur the horse up to what it can do (HorseGaits 4th value, 13 m/s)
+  and do not slow to a trot on bends or among trees — only the look-ahead still slows it for something solid straight
+  ahead; the last 100 m and stretches with no path stay at a trot. D-pad right / L now goes walk → trot → gallop → flat
+  out → walk on horseback.
+- Flat out watches the horse's stamina: below a quarter (FlatOutStaminaLow) it gallops until the stamina is back over
+  60 % (FlatOutStaminaBack) — an emptied horse slows hard and can throw Arthur.
+
 ## 0.1.7 — 2026-11-22
 - Follows the game's own GPS line: the horse (or the team) rides the red route to the waypoint point by point — the
   same roads, bends and turns (GpsLine=1). The game gives the point of its route closest to any spot; the mod walks

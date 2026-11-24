@@ -38,6 +38,8 @@ Status: ✅ works in game (checked, date) · 🟡 built, partly checked · ⬜ b
 
 ## Speed
 - ✅ Three speeds, next one with D-pad right / L (checked: L switched trot → gallop 17.11)
+- ⬜ Flat out (0.1.8, his ask 24.11): a fourth step on horseback, spurs up to the horse's top speed, no trot on bends,
+  gallop while the horse's stamina is low — not tested in game yet
 - ✅ Trot 4.2–5.0 m/s, gallop 8–9 m/s (17.11); walk ⬜ measured (1.5 m/s with a plain forward stick)
 - Starting speeds: horse trot, on foot walk, wagon medium (TrailGuide.ini)
 

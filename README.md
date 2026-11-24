@@ -14,9 +14,10 @@ moment you move the stick yourself.
 
 On horseback and in a wagon the route is the game's own red GPS line, the same roads and turns; where the line ends
 short of the waypoint, the last stretch goes across country around obstacles. At the gallop step the horse still
-trots on bends and through woods.
+trots on bends and through woods; the fourth step, flat out, spurs the horse to its top speed and keeps it on bends,
+slowing only for something solid straight ahead and while the horse is out of breath.
 
-Speeds: walk, trot, gallop on horseback; walk, run, sprint on foot; slow, medium, fast in a wagon. All buttons, keys
+Speeds: walk, trot, gallop, flat out on horseback; walk, run, sprint on foot; slow, medium, fast in a wagon. All buttons, keys
 and speeds are in `TrailGuide.ini`.
 
 ## It stops by itself when

@@ -19,7 +19,7 @@ using namespace game;
 
 // ------------------------------------------------------------------------------------------------ settings
 struct Settings {
-    float speed[4][3] = {};      // [mode][step]: move blend ratio (horse, foot) or m/s (wagon)
+    float speed[4][4] = {};      // [mode][step]: move blend ratio (horse, foot) or m/s (wagon); step 3 only on horseback
     int step[4] = {0, 1, 1, 1};  // starting speed per mode
     float arrive[4] = {0, 12, 3, 15};
     int method[4] = {0, 0, 0, 0};
@@ -29,7 +29,9 @@ struct Settings {
     float predatorRange = 35, threatRange = 60, takeover = 0.5f;
     int takeoverMs = 250, damage = 3, noticeMs = 3000, stuckMs = 9000, stuckTries = 4;
     int wagonFlags = 0;
-    float gait[3] = {1.6f, 4.5f, 9.0f};  // reins: horse speed (m/s) held at each step
+    float gait[4] = {1.6f, 4.5f, 9.0f, 13.0f};  // reins: horse speed (m/s) held at each step; 13 = flat out (24.11: «есть ли
+                                               // скорость побыстрее?» - taps the spur up to what the horse can do)
+    float spentStamina = 0.25f, restedStamina = 0.6f;  // flat out: back to a gallop below this share of the horse's stamina
     float wagonGait[3] = {2.0f, 4.0f, 7.0f};
     int repathMs = 3000, tapMs = 600, brakeMs = 50;
     float pointReach = 5, steerDeg = 35;
@@ -45,6 +47,8 @@ struct Settings {
 };
 static Settings S;
 static int g_stepNow[4] = {0, 1, 1, 1};  // current speed per mode (a change stays until the game restarts)
+// on horseback four steps (walk, trot, gallop, flat out), on foot and in a wagon three
+static int stepCount(Mode m) { return m == Mode::Horse ? 4 : 3; }
 
 static void loadSpeeds(const KvFile& ini, const char* key, Mode m, const char* def) {
     std::vector<double> v = ini.getFloats(key);
@@ -54,14 +58,15 @@ static void loadSpeeds(const KvFile& ini, const char* key, Mode m, const char* d
         v = d.getFloats("x");
     }
     for (int i = 0; i < 3; ++i) S.speed[int(m)][i] = float(v[i]);
+    S.speed[int(m)][3] = S.speed[int(m)][2];  // flat out: the game's tasks know no faster ratio, only the reins spur
 }
 
 void init(const KvFile& ini) {
     loadSpeeds(ini, "HorseSpeeds", Mode::Horse, "1.0,2.0,3.0");
     {
-        std::vector<double> g = ini.getFloats("HorseGaits");
-        if (g.size() == 3)
-            for (int i = 0; i < 3; ++i) S.gait[i] = float(g[i]);
+        std::vector<double> g = ini.getFloats("HorseGaits");  // 3 values (older ini) or 4 with flat out
+        if (g.size() == 3 || g.size() == 4)
+            for (size_t i = 0; i < g.size(); ++i) S.gait[i] = float(g[i]);
     }
     {
         std::vector<double> g = ini.getFloats("WagonGaits");
@@ -81,13 +86,15 @@ void init(const KvFile& ini) {
     S.roads = ini.getBool("FollowRoads", true);
     S.roadReach = float(ini.getFloat("RoadReach", 40));
     if (S.padSteer) input::padHookInstall();
-    TG_INFO("reins: gaits %.1f/%.1f/%.1f m/s, steer %s, pad steering %s", S.gait[0], S.gait[1], S.gait[2],
+    S.spentStamina = float(ini.getFloat("FlatOutStaminaLow", 0.25));
+    S.restedStamina = float(ini.getFloat("FlatOutStaminaBack", 0.6));
+    TG_INFO("reins: gaits %.1f/%.1f/%.1f/%.1f m/s, steer %s, pad steering %s", S.gait[0], S.gait[1], S.gait[2], S.gait[3],
             S.steerCamera ? "camera" : "horse", S.padSteer ? input::padHookInfo().c_str() : "off");
     S.pointReach = float(ini.getFloat("PointReach", 5));
     loadSpeeds(ini, "FootSpeeds", Mode::Foot, "1.0,2.0,3.0");
     loadSpeeds(ini, "WagonSpeeds", Mode::Wagon, "4,7,11");
-    auto clampStep = [](long long v) { return int(std::min<long long>(3, std::max<long long>(1, v))) - 1; };
-    S.step[int(Mode::Horse)] = clampStep(ini.getInt("HorseSpeed", 2));
+    auto clampStep = [](long long v, long long top = 3) { return int(std::min<long long>(top, std::max<long long>(1, v))) - 1; };
+    S.step[int(Mode::Horse)] = clampStep(ini.getInt("HorseSpeed", 2), 4);
     S.step[int(Mode::Foot)] = clampStep(ini.getInt("FootSpeed", 1));
     S.step[int(Mode::Wagon)] = clampStep(ini.getInt("WagonSpeed", 2));
     S.arrive[int(Mode::Horse)] = float(ini.getFloat("ArriveHorse", 12));
@@ -276,6 +283,8 @@ struct Reins {
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0;
     float want = 0, cam = 0;
+    bool winded = false;  // flat out paused: the horse's stamina ran low, a gallop until it is back up
+    bool flatLogged = false;
 };
 static Reins R;
 static int g_postBrakeUntil = 0;  // a short pull on the reins after arriving
@@ -413,14 +422,37 @@ static void reinsDrive(Entity horse, Mode mode) {
     if (blockedAhead && step > (mode == Mode::Wagon ? 0 : 1)) step = mode == Mode::Wagon ? 0 : 1;
     // careful gallop: on a bend or where the path points come thick (woods, rocks) the horse goes at a trot — a gallop
     // there threw Arthur against a tree (18.11, the path is cut for a man, narrower than a horse)
-    if (step == 2 && S.carefulGallop) {
-        float bend = std::fabs(err);
-        int thick = 0;
-        for (size_t i = R.idx; i < R.pts.size() && i < R.idx + 4; ++i)
-            if (dist2d(hp, R.pts[i]) < 30.0f) ++thick;
+    if (step >= 2 && mode != Mode::Wagon) {
         bool blind = !gpsline::active() && R.pts.size() <= 1;  // no path found: straight at the leg end, terrain unknown (threw Arthur, 18.11)
         bool last = dist2d(hp, g_target) < 100.0f;  // the last 100 m at a trot: the waypoint can sit on a ledge (18.11)
-        if (bend > 20.0f || thick >= 3 || blind || last) step = 1;
+        if (step == 2 && S.carefulGallop) {
+            float bend = std::fabs(err);
+            int thick = 0;
+            for (size_t i = R.idx; i < R.pts.size() && i < R.idx + 4; ++i)
+                if (dist2d(hp, R.pts[i]) < 30.0f) ++thick;
+            if (bend > 20.0f || thick >= 3 || blind || last) step = 1;
+        } else if (step == 3) {
+            // flat out (his choice 24.11): no trot on bends or among trees - only the look-ahead above slows it for
+            // something solid straight ahead; still a trot with no path and on the last 100 m
+            if (blind || last) step = 1;
+            // a spurred horse burns its stamina: below a quarter a gallop until it is back over 60 % (an empty horse
+            // slows hard and can throw Arthur)
+            float sn = PED::_GET_PED_STAMINA_NORMALIZED(horse);
+            if (!R.flatLogged) {
+                R.flatLogged = true;
+                TG_INFO("flat out: target %.1f m/s, the horse's stamina %.2f (normalized)", S.gait[3], sn);
+            }
+            if (sn >= 0.0f) {
+                if (!R.winded && sn < S.spentStamina) {
+                    R.winded = true;
+                    TG_INFO("flat out: the horse's stamina %.0f %% - a gallop until it recovers", sn * 100.0f);
+                } else if (R.winded && sn > S.restedStamina) {
+                    R.winded = false;
+                    TG_INFO("flat out: stamina back at %.0f %%", sn * 100.0f);
+                }
+            }
+            if (R.winded && step == 3) step = 2;
+        }
     }
     float v = ENTITY::GET_ENTITY_SPEED(horse), vt = mode == Mode::Wagon ? S.wagonGait[step] : S.gait[step];
     // speed: a tap on the speed button only once the horse moves and faces the way (taps at a standstill piled up
@@ -500,7 +532,7 @@ static void begin(Mode m, const Vector3& target) {
     // бегу на лошади, включаю автопилот, он как будто врезается куда-то»)
     if (m == Mode::Horse && alive(g_horse)) {
         float v = ENTITY::GET_ENTITY_SPEED(g_horse);
-        int pace = v > 6.5f ? 2 : (v > 2.5f ? 1 : -1);
+        int pace = v > 10.5f ? 3 : (v > 6.5f ? 2 : (v > 2.5f ? 1 : -1));
         if (pace > g_stepNow[int(m)]) {
             TG_INFO("started at %.1f m/s: speed step %d -> %d", v, g_stepNow[int(m)] + 1, pace + 1);
             g_stepNow[int(m)] = pace;
@@ -707,7 +739,7 @@ void tick() {
     }
     int m = int(g_mode);
     if (input::speedPressed()) {
-        g_stepNow[m] = (g_stepNow[m] + 1) % 3;
+        g_stepNow[m] = (g_stepNow[m] + 1) % stepCount(g_mode);
         notice(str::format(lang::t("speed"), {{"speed", speedText(g_mode)}}));
         issue();
     }
@@ -860,7 +892,7 @@ void setMethod(Mode m, int method) {
 }
 
 void setStep(int step) {
-    for (int& s : g_stepNow) s = std::min(2, std::max(0, step - 1));
+    for (int i = 0; i < 4; ++i) g_stepNow[i] = std::min(stepCount(Mode(i)) - 1, std::max(0, step - 1));
     if (running()) issue();
 }
 
