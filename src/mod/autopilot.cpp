@@ -34,6 +34,7 @@ struct Settings {
     float spentStamina = 0.25f, restedStamina = 0.6f;  // flat out: back to a gallop below this share of the horse's stamina
     float wagonGait[3] = {2.0f, 4.0f, 7.0f};
     int repathMs = 3000, tapMs = 600, brakeMs = 50;
+    int flatSpurMs = 500, flatLetGoMs = 80;  // flat out: the speed button held, let go this long every flatSpurMs (24.11)
     float pointReach = 5, steerDeg = 35;
     bool steerCamera = true;  // the stick as seen from the camera (window 17.11: a forward pad stick turned the horse to
                               // the camera's view and walked it there); 'horse' = relative to the horse's nose
@@ -75,6 +76,8 @@ void init(const KvFile& ini) {
     }
     S.repathMs = int(ini.getInt("RepathMs", 3000));
     S.tapMs = int(ini.getInt("SpeedTapMs", 600));
+    S.flatSpurMs = int(ini.getInt("FlatOutSpurMs", 500));
+    S.flatLetGoMs = int(ini.getInt("FlatOutLetGoMs", 80));
     S.brakeMs = int(ini.getInt("BrakeTapMs", 50));
     S.steerDeg = float(ini.getFloat("SteerDegrees", 35));
     S.steerCamera = ini.get("SteerRelativeTo", "camera") != "horse";
@@ -278,7 +281,8 @@ struct Reins {
     int request = 0, requestAt = 0, nextRequest = 0, fails = 0;
     std::vector<Vector3> pts;
     size_t idx = 0;
-    int tapUntil = 0, nextTap = 0, brakeUntil = 0, nextBrake = 0, backUntil = 0, coastUntil = 0;
+    int tapUntil = 0, nextTap = 0, brakeUntil = 0, nextBrake = 0, backUntil = 0, coastUntil = 0, letGoUntil = 0;
+    float topV = 0;  // flat out: the best speed this ride (log)
     float prevV = 0;
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0;
@@ -465,13 +469,29 @@ static void reinsDrive(Entity horse, Mode mode) {
     }
     bool rising = v > R.prevV + 0.15f;
     int tapGap = mode == Mode::Wagon ? S.tapMs * 3 : S.tapMs + 300;
-    if (t < R.tapUntil) {
-        PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseSprint, 1.0f);
+    // flat out (24.11 «во весь опор - не максимальная скорость»: single taps every 0.9 s topped out at 10 m/s, the horse
+    // easing off between them): the speed button is HELD, which keeps the pace, and let go for a moment every
+    // flatSpurMs while below the target - each press after a let-go is another spur
+    bool flat = mode != Mode::Wagon && step == 3 && t >= R.backUntil && v > 0.8f && std::fabs(err) < 45.0f;
+    bool spur = false;
+    if (flat) {
+        if (v < vt * 0.95f && t >= R.nextTap) {
+            R.letGoUntil = t + S.flatLetGoMs;
+            R.nextTap = t + S.flatSpurMs;
+        }
+        spur = t >= R.letGoUntil;
+        if (v > R.topV + 0.5f) {
+            R.topV = v;
+            TG_INFO("flat out: %.1f m/s", v);
+        }
+    } else if (t < R.tapUntil) {
+        spur = true;
     } else if (step > 0 && t >= R.backUntil && v > 0.8f && v < vt * 0.85f && !rising && std::fabs(err) < 45.0f &&
                t >= R.nextTap) {
         R.tapUntil = t + 80;
         R.nextTap = t + tapGap;
     }
+    if (spur) PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseSprint, 1.0f);
     // too fast: the stop control for the keyboard, and for the pad (no brake button known) the stick let go for a
     // moment — the horse or the team eases off by itself
     if (t < R.brakeUntil) {
@@ -490,7 +510,7 @@ static void reinsDrive(Entity horse, Mode mode) {
         lr *= 0.5f;
     }
     // the same through the gamepad: left stick (XInput Y up = forward), A = the horse's speed button
-    if (S.padSteer) input::padOverride(lr, -ud, t < R.tapUntil ? 0x1000 : 0);
+    if (S.padSteer) input::padOverride(lr, -ud, spur ? 0x1000 : 0);
 }
 
 static void issue() {

@@ -7,6 +7,9 @@
   out → walk on horseback.
 - Flat out watches the horse's stamina: below a quarter (FlatOutStaminaLow) it gallops until the stamina is back over
   60 % (FlatOutStaminaBack) — an emptied horse slows hard and can throw Arthur.
+- Flat out holds the speed button (which keeps the pace) and lets go for a moment every half second while the horse
+  is below its top speed, each press spurring it again (FlatOutSpurMs, FlatOutLetGoMs); single taps every 0.9 s
+  topped out at 10 m/s. The log notes the best speed of each ride.
 
 ## 0.1.7 — 2026-11-22
 - Follows the game's own GPS line: the horse (or the team) rides the red route to the waypoint point by point — the
