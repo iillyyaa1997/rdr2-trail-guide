@@ -10,6 +10,9 @@
 namespace tg::gpsline {
 
 bool start(const Vector3& me, const Vector3& target);  // false: no GPS route
+// the far end of the live GPS route (a job's / mission's route with no waypoint, 25.11): walked from the point nearest
+// Arthur, first the way he faces, the other way if that runs out right behind him; false: no route
+bool findEnd(const Vector3& me, float headingDeg, Vector3& end, float& length);
 void stop();
 bool active();
 void tick(const Vector3& me);                    // walks the line further ahead, notices a new route

@@ -133,6 +133,7 @@ void init(const KvFile& ini) {
 // ------------------------------------------------------------------------------------------------ state
 static Mode g_mode = Mode::Off;
 static bool g_override = false;
+static bool g_routeMode = false;  // riding a job's GPS route that has no waypoint (25.11: a prisoner to the sheriff)
 static Vector3 g_target, g_leg;
 static Ped g_horse = 0;
 static Vehicle g_wagon = 0;
@@ -595,6 +596,7 @@ static void end(const char* why, bool showNotice = true) {
     Mode was = g_mode;
     g_mode = Mode::Off;
     g_override = false;
+    g_routeMode = false;
     if (was == Mode::Horse && S.method[int(Mode::Horse)] == 1 && alive(g_horse)) TASK::CLEAR_PED_TASKS(g_horse, false, false);
     if (was == Mode::Horse && S.method[int(Mode::Horse)] == 4 && alive(g_horse)) TASK::CLEAR_PED_TASKS(g_horse, false, false);
     TASK::CLEAR_PED_TASKS(pl, false, false);
@@ -690,6 +692,7 @@ static void logLine() {
 // waypoint (a waypoint off the road) or the route goes away, legs take over again
 static bool lineWanted() {
     if ((g_mode != Mode::Horse && g_mode != Mode::Wagon) || !S.gpsLine) return false;
+    if (g_routeMode) return true;
     Vector3 w;  // the GPS route leads to the map waypoint: a test target elsewhere has no line
     return waypoint(w) && dist2d(w, g_target) < 5.0f;
 }
@@ -705,6 +708,11 @@ static void lineTick() {
     }
     gpsline::tick(me);
     bool end = gpsline::done(me), gone = gpsline::lost();
+    if (g_routeMode && (end || gone)) {  // a job route has no waypoint to go on to: its end is the arrival
+        if (end && g_mode == Mode::Horse && S.method[int(g_mode)] == 5) g_postBrakeUntil = now() + 700;
+        ::tg::autopilot::end(end ? "arrived" : "route_gone");
+        return;
+    }
     if (end || gone) {
         TG_INFO("gps line: off (%s), legs from here", end ? "the line ends short of the waypoint" : "the route went away");
         gpsline::stop();
@@ -740,13 +748,28 @@ static void tryStart() {
     Mode m = detectMode(pl, g_horse, g_wagon);
     if (m == Mode::Off) return;
     Vector3 t;
+    g_routeMode = false;
     if (!waypoint(t)) {
+        // no waypoint: a route the game draws for a job (a prisoner to the sheriff, a mission point) - along it to its end
+        Vector3 end;
+        float len = 0;
+        Vector3 me = pos(pl);
+        Entity mover = m == Mode::Wagon ? Entity(g_wagon) : (m == Mode::Horse ? Entity(g_horse) : Entity(pl));
+        if ((m == Mode::Horse || m == Mode::Wagon) && S.gpsLine &&
+            gpsline::findEnd(me, ENTITY::GET_ENTITY_HEADING(mover), end, len) && dist2d(me, end) > 60.0f) {
+            g_override = false;
+            g_routeMode = true;
+            begin(m, withGround(end, me.z));
+            notice(str::format(lang::t("start_route"), {{"km", kmText(len)}, {"speed", speedText(g_mode)}}));
+            return;
+        }
         notice(lang::t("no_waypoint"));
         return;
     }
     g_override = false;
     begin(m, withGround(t, pos(pl).z));
 }
+
 
 void tick() {
     Ped pl = player();
@@ -826,8 +849,15 @@ void tick() {
     if (g_mode == Mode::Wagon && S.method[m] == 5 && exists(g_wagon)) reinsDrive(g_wagon, Mode::Wagon);
     if (now() < g_nextCheck) return;
     g_nextCheck = now() + 500;
-    // the waypoint moved or went away
-    if (!g_override) {
+    // the waypoint moved or went away; on a job route a waypoint set meanwhile takes over
+    if (g_routeMode) {
+        Vector3 w;
+        if (waypoint(w)) {
+            g_routeMode = false;
+            TG_INFO("a waypoint set on the job route: to the waypoint now");
+        }
+    }
+    if (!g_override && !g_routeMode) {
         Vector3 w;
         if (!waypoint(w)) return end("waypoint_gone");
         if (dist2d(w, g_target) > 5.0f) {

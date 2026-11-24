@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.8 — 2026-11-24
+- With no waypoint on the map the autopilot follows the route the game draws for a job (a prisoner to the sheriff, a
+  mission point) to its end; a waypoint set on the way takes over, and the route vanishing (the job done) stops it.
 - A fourth speed on horseback, flat out: the reins spur the horse up to what it can do (HorseGaits 4th value, 13 m/s)
   and do not slow to a trot on bends or among trees — only the look-ahead still slows it for something solid straight
   ahead; the last 100 m and stretches with no path stay at a trot. D-pad right / L now goes walk → trot → gallop → flat

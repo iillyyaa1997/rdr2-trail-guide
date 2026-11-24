@@ -69,6 +69,22 @@ static void run(const std::vector<std::string>& a) {
         TG_INFO("test: %s", autopilot::state().c_str());
     } else if (cmd == "ctl") {
         g_ctlUntil = now() + int(num(1, 15) * 1000);
+    } else if (cmd == "route") {
+        // route <x> <y> | route off: a job-like GPS route without a waypoint (the game's multi route, as missions draw)
+        if (a.size() > 1 && a[1] == "off") {
+            MAP::CLEAR_GPS_MULTI_ROUTE();
+            TG_INFO("test: route off");
+        } else if (a.size() >= 3) {
+            float x = float(num(1, 0)), y = float(num(2, 0));
+            MAP::START_GPS_MULTI_ROUTE(MISC::GET_HASH_KEY("COLOR_YELLOW"), true, true);
+            MAP::ADD_POINT_TO_GPS_MULTI_ROUTE(p.x, p.y, p.z, false);
+            MAP::ADD_POINT_TO_GPS_MULTI_ROUTE(x, y, p.z, false);
+            MAP::SET_GPS_MULTI_ROUTE_RENDER(true);
+            scriptWait(500);
+            Vector3 c;
+            bool has = MAP::_FIND_CLOSEST_GPS_POSITION(p.x, p.y, p.z, &c);
+            TG_INFO("test: route to %.0f %.0f, the game sees a GPS line %d (closest %.0f m)", x, y, int(has), has ? dist2d(c, p) : -1.0f);
+        }
     } else if (cmd == "wp") {
         Vector3 w = MAP::_GET_WAYPOINT_COORDS();
         TG_INFO("test: waypoint active %d at %.1f %.1f %.1f, %.0f m", int(MAP::IS_WAYPOINT_ACTIVE()), w.x, w.y, w.z, dist2d(w, p));

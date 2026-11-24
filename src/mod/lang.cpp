@@ -14,7 +14,9 @@ struct Row {
 static const Row kRows[] = {
     {"start", "Автопилот: к метке, {km} км · {speed}", "Autopilot: to the waypoint, {km} km · {speed}"},
     {"start_test", "Автопилот: к точке, {km} км · {speed}", "Autopilot: to the point, {km} km · {speed}"},
-    {"no_waypoint", "Автопилот: сначала поставь метку на карте", "Autopilot: set a waypoint on the map first"},
+    {"no_waypoint", "Автопилот: нет ни метки на карте, ни маршрута задания", "Autopilot: no waypoint on the map and no job route"},
+    {"start_route", "Автопилот: по маршруту задания, {km} км · {speed}", "Autopilot: along the job route, {km} km · {speed}"},
+    {"route_gone", "Автопилот: маршрут задания пропал", "Autopilot: the job route is gone"},
     {"off", "Автопилот выключен", "Autopilot off"},
     {"takeover", "Автопилот: управление у тебя", "Autopilot: you have the reins"},
     {"arrived", "Автопилот: приехали", "Autopilot: arrived"},

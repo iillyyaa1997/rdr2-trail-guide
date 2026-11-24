@@ -95,6 +95,37 @@ static void extend(const Vector3& me, int maxSteps) {
     }
 }
 
+bool findEnd(const Vector3& me, float headingDeg, Vector3& end, float& length) {
+    Vector3 c;
+    if (!closest(me, c)) return false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        float a = (headingDeg + (attempt ? 180.0f : 0.0f)) * 0.0174533f;
+        // the walk's state, kept apart from a running line
+        g_seen.clear();
+        g_last = c;
+        g_dir = Vector3(-std::sin(a), std::cos(a), 0.0f);  // the game's heading: 0 north, 90 west
+        g_seen.push_back(c);
+        length = 0.0f;
+        int steps = 0;
+        Vector3 prev = c;
+        while (steps < 1500 && walkStep()) {  // up to ~18 km
+            length += dist2d(prev, g_last);
+            prev = g_last;
+            ++steps;
+        }
+        g_ahead.clear();
+        if (steps >= 6 || dist2d(g_last, me) > 60.0f) {
+            end = g_last;
+            g_seen.clear();
+            TG_INFO("gps line: the route without a waypoint ends at %.1f %.1f, %.0f m along it (%d points, %s)", end.x, end.y,
+                    length, steps, attempt ? "behind Arthur's facing" : "the way he faces");
+            return true;
+        }
+    }
+    g_seen.clear();
+    return false;
+}
+
 bool start(const Vector3& me, const Vector3& target) {
     stop();
     g_target = target;
