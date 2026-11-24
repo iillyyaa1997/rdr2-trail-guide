@@ -22,6 +22,7 @@ void startTo(const Vector3& target);  // like the toggle, but to a fixed point i
 void stopNow();
 void setMethod(Mode m, int method);
 void setStep(int step);
+void testSpur(int periodMs, int pressMs, bool hold);  // flat out spur rhythm (tests)
 void logFor(int seconds);  // speed / distance / task status every 500 ms
 void setSteerCamera(bool camera);
 

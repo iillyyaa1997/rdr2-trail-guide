@@ -54,6 +54,9 @@ static void run(const std::vector<std::string>& a) {
         autopilot::Mode m = a[1] == "foot" ? autopilot::Mode::Foot : a[1] == "wagon" ? autopilot::Mode::Wagon : autopilot::Mode::Horse;
         autopilot::setMethod(m, int(num(2, 0)));
         TG_INFO("test: method %s %d", a[1].c_str(), int(num(2, 0)));
+    } else if (cmd == "spur") {
+        // spur <period ms> [press ms] [hold 0|1]: the flat-out spur rhythm, to find the fastest (24.11)
+        autopilot::testSpur(int(num(1, 450)), int(num(2, 100)), num(3, 0) != 0);
     } else if (cmd == "step") {
         autopilot::setStep(int(num(1, 2)));
     } else if (cmd == "log") {

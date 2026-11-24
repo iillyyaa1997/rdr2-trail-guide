@@ -34,7 +34,8 @@ struct Settings {
     float spentStamina = 0.25f, restedStamina = 0.6f;  // flat out: back to a gallop below this share of the horse's stamina
     float wagonGait[3] = {2.0f, 4.0f, 7.0f};
     int repathMs = 3000, tapMs = 600, brakeMs = 50;
-    int flatSpurMs = 500, flatLetGoMs = 80;  // flat out: the speed button held, let go this long every flatSpurMs (24.11)
+    int flatSpurMs = 450, flatPressMs = 100;  // flat out: a press this long every flatSpurMs (24.11)
+    bool flatHold = false;                    // flat out: hold the button between the presses instead of letting go
     float pointReach = 5, steerDeg = 35;
     bool steerCamera = true;  // the stick as seen from the camera (window 17.11: a forward pad stick turned the horse to
                               // the camera's view and walked it there); 'horse' = relative to the horse's nose
@@ -76,8 +77,9 @@ void init(const KvFile& ini) {
     }
     S.repathMs = int(ini.getInt("RepathMs", 3000));
     S.tapMs = int(ini.getInt("SpeedTapMs", 600));
-    S.flatSpurMs = int(ini.getInt("FlatOutSpurMs", 500));
-    S.flatLetGoMs = int(ini.getInt("FlatOutLetGoMs", 80));
+    S.flatSpurMs = int(ini.getInt("FlatOutSpurMs", 450));
+    S.flatPressMs = int(ini.getInt("FlatOutPressMs", 100));
+    S.flatHold = ini.getBool("FlatOutHold", false);
     S.brakeMs = int(ini.getInt("BrakeTapMs", 50));
     S.steerDeg = float(ini.getFloat("SteerDegrees", 35));
     S.steerCamera = ini.get("SteerRelativeTo", "camera") != "horse";
@@ -469,17 +471,20 @@ static void reinsDrive(Entity horse, Mode mode) {
     }
     bool rising = v > R.prevV + 0.15f;
     int tapGap = mode == Mode::Wagon ? S.tapMs * 3 : S.tapMs + 300;
-    // flat out (24.11 «во весь опор - не максимальная скорость»: single taps every 0.9 s topped out at 10 m/s, the horse
-    // easing off between them): the speed button is HELD, which keeps the pace, and let go for a moment every
-    // flatSpurMs while below the target - each press after a let-go is another spur
+    // flat out (24.11 «во весь опор - не максимальная скорость»: one tap every 0.9 s, only once the speed stopped
+    // rising, topped out at 10 m/s). Players' accounts (Steam 24.11): on a pad the horse needs the button tapped again
+    // and again, a tap on every gallop stride is the fastest (every second stride holds a pace, every third saves
+    // stamina); holding it on a pad does not keep the sprint (a Nexus mod exists for that) - on the keyboard holding
+    // Shift does. So: a press every flatSpurMs (~ a stride), whatever the speed trend, while below the top gait;
+    // FlatOutHold=1 holds between the presses instead (to compare in game)
     bool flat = mode != Mode::Wagon && step == 3 && t >= R.backUntil && v > 0.8f && std::fabs(err) < 45.0f;
     bool spur = false;
     if (flat) {
         if (v < vt * 0.95f && t >= R.nextTap) {
-            R.letGoUntil = t + S.flatLetGoMs;
+            R.letGoUntil = t + (S.flatHold ? 80 : S.flatPressMs);  // tap: pressed until then; hold: let go until then
             R.nextTap = t + S.flatSpurMs;
         }
-        spur = t >= R.letGoUntil;
+        spur = S.flatHold ? t >= R.letGoUntil : t < R.letGoUntil;
         if (v > R.topV + 0.5f) {
             R.topV = v;
             TG_INFO("flat out: %.1f m/s", v);
@@ -909,6 +914,14 @@ void stopNow() {
 void setMethod(Mode m, int method) {
     S.method[int(m)] = method;
     if (running() && g_mode == m) issue();
+}
+
+void testSpur(int periodMs, int pressMs, bool hold) {
+    S.flatSpurMs = periodMs;
+    S.flatPressMs = pressMs;
+    S.flatHold = hold;
+    R.topV = 0;
+    TG_INFO("flat out spur: a press of %d ms every %d ms, hold %d", pressMs, periodMs, int(hold));
 }
 
 void setStep(int step) {
