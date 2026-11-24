@@ -42,6 +42,8 @@ struct Settings {
     bool padSteer = true;      // also steer through the gamepad (XInput override), not only the game's control values
     bool carefulGallop = true; // a trot on bends and among obstacles even at the gallop step
     bool lookAhead = true;     // a ray ahead slows the horse (or the team) before something solid
+    bool traffic = true;       // riders, wagons and walkers in a corridor ahead: slow down and swerve (25.11)
+    float trafficTtc = 3.0f, trafficSwerve = 30.0f;  // seconds to reach them that count; degrees of the swerve
     bool noBucking = true;     // the horse may not buck Arthur off while the autopilot rides
     bool gpsLine = true;       // follow the game's GPS line (the red route to the waypoint) on horseback and in a wagon
     bool roads = true;         // legs along the road network when a road near Arthur heads to the target
@@ -86,6 +88,9 @@ void init(const KvFile& ini) {
     S.padSteer = ini.getBool("PadSteering", true);
     S.carefulGallop = ini.getBool("CarefulGallop", true);
     S.lookAhead = ini.getBool("LookAhead", true);
+    S.traffic = ini.getBool("Traffic", true);
+    S.trafficTtc = float(ini.getFloat("TrafficSeconds", 3.0));
+    S.trafficSwerve = float(ini.getFloat("TrafficSwerve", 30));
     S.noBucking = ini.getBool("NoBucking", true);
     S.gpsLine = ini.getBool("GpsLine", true);
     S.roads = ini.getBool("FollowRoads", true);
@@ -289,6 +294,8 @@ struct Reins {
     float prevV = 0;
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0;
+    int nextTraffic = 0, trafficUntil = 0, trafficStep = 3, trafficLogged = 0;  // oncoming riders, wagons, walkers (25.11)
+    float trafficSteer = 0;
     float want = 0, cam = 0;
     bool winded = false;  // flat out paused: the horse's stamina ran low, a gallop until it is back up
     bool flatLogged = false;
@@ -375,6 +382,64 @@ static void reinsDrive(Entity horse, Mode mode) {
     while (R.idx + 1 < R.pts.size() && dist2d(hp, R.pts[R.idx]) < S.pointReach) ++R.idx;
     Vector3 aim = R.pts.empty() ? g_leg : R.pts[R.idx];
     R.want = headingTo(hp, aim);
+    // traffic (25.11 his play: flat out at 11.8 m/s the horse ran into another rider and threw Arthur - the look-ahead
+    // ray is thin and straight on, a rider a little to the side or closing fast was missed): every 0.1 s the people,
+    // horses and wagons in a corridor ahead; by the time to reach them the pace drops (trot, then walk) and the horse
+    // swerves away from them for a moment
+    {
+        int tn = now();
+        if (S.traffic && tn >= R.nextTraffic) {
+            R.nextTraffic = tn + 100;
+            float vMe = ENTITY::GET_ENTITY_SPEED(horse);
+            float hr = ENTITY::GET_ENTITY_HEADING(horse) * 0.0174533f;
+            float fx = -std::sin(hr), fy = std::cos(hr), rx = fy, ry = -fx;  // forward and right
+            float reach = 8.0f + vMe * 3.0f, bestTtc = 1e9f, bestSide = 0, bestAhead = 0;
+            Entity bestE = 0;
+            Ped pl = player();
+            int group = PED::GET_PED_GROUP_INDEX(pl);
+            auto consider = [&](Entity e, float halfWidth) {
+                Vector3 q = pos(e);
+                float dx = q.x - hp.x, dy = q.y - hp.y;
+                if (std::fabs(q.z - hp.z) > 4.0f) return;
+                float ahead = dx * fx + dy * fy, side = dx * rx + dy * ry;
+                if (ahead < 1.0f || ahead > reach) return;
+                if (std::fabs(side) > halfWidth + 1.2f + ahead * 0.06f) return;  // a corridor a little wider farther out
+                Vector3 ve = ENTITY::GET_ENTITY_VELOCITY(e, 0);
+                float closing = vMe - (ve.x * fx + ve.y * fy);  // > 0: we close in
+                float ttc = closing > 0.3f ? ahead / closing : (ahead < 6.0f ? 2.0f : 1e9f);
+                if (ttc < bestTtc) { bestTtc = ttc; bestSide = side; bestAhead = ahead; bestE = e; }
+            };
+            static int peds[512];
+            int n = worldGetAllPeds(peds, 512);
+            for (int i = 0; i < n; ++i) {
+                Ped q = peds[i];
+                if (q == pl || q == horse || !ENTITY::DOES_ENTITY_EXIST(q)) continue;
+                if (PED::IS_PED_GROUP_MEMBER(q, group, false)) continue;  // Arthur's own dog and gang at his side
+                if (PED::GET_MOUNT(q) || PED::IS_PED_IN_ANY_VEHICLE(q, false)) continue;  // the mount or the wagon counts
+                bool horseLike = PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(q));
+                consider(q, horseLike ? 1.0f : 0.5f);
+            }
+            static int veh[128];
+            int nv = worldGetAllVehicles(veh, 128);
+            for (int i = 0; i < nv; ++i)
+                if (veh[i] != g_wagon && ENTITY::DOES_ENTITY_EXIST(veh[i])) consider(veh[i], 1.6f);
+            if (bestE && bestTtc < S.trafficTtc) {
+                R.trafficUntil = tn + 1200;
+                R.trafficStep = bestTtc < S.trafficTtc * 0.45f ? 0 : 1;  // close: a walk, else a trot
+                // swerve away from it: to the left of something on the right (side > 0) and the other way round
+                float k = std::min(1.0f, (S.trafficTtc - bestTtc) / S.trafficTtc + 0.4f);
+                R.trafficSteer = (bestSide >= 0 ? 1.0f : -1.0f) * S.trafficSwerve * k;
+                if (bestTtc < 1.2f && vMe > 6.0f) R.coastUntil = tn + 300;
+                if (R.trafficLogged != bestE) {
+                    R.trafficLogged = bestE;
+                    TG_INFO("traffic: entity %d model 0x%08X %.0f m ahead, %.1f m to the %s, %.1f s away at %.1f m/s -> %s, swerve %.0f deg",
+                            bestE, ENTITY::GET_ENTITY_MODEL(bestE), bestAhead, std::fabs(bestSide), bestSide >= 0 ? "right" : "left",
+                            bestTtc, vMe, R.trafficStep ? "trot" : "walk", R.trafficSteer);
+                }
+            }
+        }
+        if (tn < R.trafficUntil) R.want = R.want + R.trafficSteer;
+    }
     R.cam = CAMERA::GET_GAMEPLAY_CAM_ROT(2).z;
     // The stick steers as seen from the camera, like on foot (window 17.11, pad override: stick forward turned the horse
     // toward the camera's view and walked it there at 1.55 m/s); SteerRelativeTo=horse for the other reading.
@@ -424,6 +489,8 @@ static void reinsDrive(Entity horse, Mode mode) {
         }
     }
     bool blockedAhead = t < R.blockedUntil;
+    if (t < R.trafficUntil && step > R.trafficStep && mode != Mode::Wagon) step = R.trafficStep;
+    if (t < R.trafficUntil && mode == Mode::Wagon) step = 0;
     // a wagon off the road goes slowly: across a bank on a bend one tipped and threw Arthur out (18.11)
     if (mode == Mode::Wagon && !g_roadLeg && !gpsline::active()) step = 0;
     if (blockedAhead && step > (mode == Mode::Wagon ? 0 : 1)) step = mode == Mode::Wagon ? 0 : 1;

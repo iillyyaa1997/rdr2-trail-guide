@@ -116,6 +116,20 @@ static void run(const std::vector<std::string>& a) {
         TG_INFO("test: mount horse %d -> mounted %d", horse, int(PED::IS_PED_ON_MOUNT(pl)));
     } else if (cmd == "dismount") {
         TASK::TASK_DISMOUNT_ANIMAL(pl, 0, 0, 0, 0, 0);
+    } else if (cmd == "rider") {
+        // rider [metres] [side m]: an oncoming rider on the road ahead, riding at Arthur (traffic avoidance, 25.11)
+        Vector3 r(fwd.y, -fwd.x, 0);
+        Vector3 at = add(add(p, scale(fwd, float(num(1, 80)))), scale(r, float(num(2, 0))));
+        Ped h = spawnPed("A_C_Horse_KentuckySaddle_Black", at, 0);
+        Ped m = spawnPed("A_M_M_RANCHER_01", add(at, Vector3(1, 0, 0)), 0);
+        if (h && m) {
+            g_spawned.push_back(h);
+            g_spawned.push_back(m);
+            PED::SET_PED_ONTO_MOUNT(m, h, -1, true);
+            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m, true);
+            TASK::TASK_GO_TO_ENTITY(m, pl, -1, 2.0f, 2.0f, 0, 0);
+        }
+        TG_INFO("test: rider %d on horse %d at %.0f m ahead, %.0f m to the side", m, h, num(1, 80), num(2, 0));
     } else if (cmd == "wolf" || cmd == "cougar" || cmd == "bandit") {
         const char* model = cmd == "wolf" ? "A_C_Wolf" : cmd == "cougar" ? "A_C_Cougar_01" : "G_M_M_UniBanditos_01";
         Ped s = spawnPed(model, add(p, scale(fwd, float(num(1, 25)))), 0);
