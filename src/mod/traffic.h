@@ -108,7 +108,7 @@ inline bool gapOf(const Other& o, float v, const Body& me, const Params& P, Gap&
     float eAlong = o.body.halfLen * ax + o.body.halfWid * ay, eSide = o.body.halfLen * ay + o.body.halfWid * ax;
     // the gap kept grows with our speed and with the time to meet (25.11 window: a man 21 m out drifted onto our line
     // after a 0.2 m swerve had looked enough)
-    float margin = P.margin0 + P.marginPerMs * v + o.wander * t;
+    float margin = P.margin0 + P.marginPerMs * v + std::min(0.8f, o.wander * t);
     if (std::fabs(mx) > me.halfLen + eAlong + margin) return false;  // it crosses well ahead of or behind us
     float c = me.halfWid + eSide + margin;
     g.id = o.id;
@@ -136,7 +136,7 @@ struct Plan {
 };
 
 // the smallest sideways shift of our line that is outside every gap (ties: to the right; `prefer` +1/-1 keeps the side
-// already taken unless the other one is a metre shorter - two walkers side by side flipped the swerve every 0.1 s,
+// already taken unless the other one is 2.5 m shorter - walkers spread over the road flipped the swerve left and right,
 // 25.11); false: none within maxShift
 inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out, int prefer = 0) {
     auto blocked = [&](float s) {
@@ -160,7 +160,7 @@ inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out,
         for (const Gap& g : gaps) {
             float s = prefer > 0 ? g.hi + 0.01f : g.lo - 0.01f;
             if (std::fabs(s) > maxShift || blocked(s) || (s > 0) != (prefer > 0)) continue;
-            if (std::fabs(s) <= std::fabs(best) + 1.0f) { best = s; break; }
+            if (std::fabs(s) <= std::fabs(best) + 2.5f) { best = s; break; }
         }
     }
     out = best;

@@ -496,7 +496,7 @@ static void reinsDrive(Entity horse, Mode mode) {
                 bool horseLike = PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(q));
                 add(q, horseLike ? traffic::Body{1.2f, 0.45f} : traffic::Body{0.35f, 0.35f});
                 if (!others.empty() && others.back().id == q) {
-                    others.back().wander = horseLike ? 0.25f : ENTITY::GET_IS_ANIMAL(q) ? 0.6f : 0.4f;
+                    others.back().wander = horseLike ? 0.15f : ENTITY::GET_IS_ANIMAL(q) ? 0.4f : 0.25f;
                     // a wagon's team is part of the wagon: not three road users (25.11 window: a wagon read as a crowd
                     // and held the flat out to a gallop)
                     if (horseLike && PED::_GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(q)) others.back().crowd = false;
@@ -511,7 +511,7 @@ static void reinsDrive(Entity horse, Mode mode) {
                 traffic::Body b{std::max(1.0f, (hi.y - lo.y) * 0.5f), std::max(0.6f, (hi.x - lo.x) * 0.5f)};
                 if (b.halfLen > 8.0f || b.halfWid > 3.0f) b = traffic::Body{3.0f, 1.3f};  // a train car or a bad read
                 add(veh[i], b);
-                if (!others.empty() && others.back().id == veh[i]) others.back().wander = 0.15f;
+                if (!others.empty() && others.back().id == veh[i]) others.back().wander = 0.1f;
             }
             traffic::Params P;
             P.horizon = S.trafficTtc + vMe * 0.08f;  // 3 s, ~4 s flat out
