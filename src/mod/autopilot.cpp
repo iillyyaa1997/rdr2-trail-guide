@@ -34,7 +34,7 @@ struct Settings {
     float spentStamina = 0.25f, restedStamina = 0.6f;  // flat out: back to a gallop below this share of the horse's stamina
     float wagonGait[3] = {2.0f, 4.0f, 7.0f};
     int repathMs = 3000, tapMs = 600, brakeMs = 50;
-    int flatSpurMs = 450, flatPressMs = 100;  // flat out: a press this long every flatSpurMs (24.11)
+    int flatSpurMs = 0, flatPressMs = 100;  // flat out: a press this long every flatSpurMs; 0 = search the rhythm (25.11)
     bool flatHold = false;                    // flat out: hold the button between the presses instead of letting go
     float pointReach = 5, steerDeg = 35;
     bool steerCamera = true;  // the stick as seen from the camera (window 17.11: a forward pad stick turned the horse to
@@ -79,7 +79,7 @@ void init(const KvFile& ini) {
     }
     S.repathMs = int(ini.getInt("RepathMs", 3000));
     S.tapMs = int(ini.getInt("SpeedTapMs", 600));
-    S.flatSpurMs = int(ini.getInt("FlatOutSpurMs", 450));
+    S.flatSpurMs = int(ini.getInt("FlatOutSpurMs", 0));  // 0 = find the fastest rhythm while riding
     S.flatPressMs = int(ini.getInt("FlatOutPressMs", 100));
     S.flatHold = ini.getBool("FlatOutHold", false);
     S.brakeMs = int(ini.getInt("BrakeTapMs", 50));
@@ -291,6 +291,11 @@ struct Reins {
     size_t idx = 0;
     int tapUntil = 0, nextTap = 0, brakeUntil = 0, nextBrake = 0, backUntil = 0, coastUntil = 0, letGoUntil = 0;
     float topV = 0;  // flat out: the best speed this ride (log)
+    // flat out rhythm search (25.11 «попробуй достигнуть максимальной скорости»): near top speed each candidate spur
+    // period runs for a slot, its mean speed is kept, the fastest wins for the rest of the ride
+    int tuneIdx = 0, tuneSlotAt = 0, tuneN = 0, bestPeriod = 0;
+    float tuneSum = 0, tuneMean[5] = {0, 0, 0, 0, 0};
+    bool tuned = false;
     float prevV = 0;
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0;
@@ -548,9 +553,37 @@ static void reinsDrive(Entity horse, Mode mode) {
     bool flat = mode != Mode::Wagon && step == 3 && t >= R.backUntil && v > 0.8f && std::fabs(err) < 45.0f;
     bool spur = false;
     if (flat) {
+        static const int kPeriods[5] = {300, 350, 400, 450, 520};
+        int period = S.flatSpurMs;
+        if (S.flatSpurMs <= 0) {  // auto: search the rhythm near top speed, then keep the fastest
+            if (R.tuned) {
+                period = R.bestPeriod;
+            } else {
+                period = kPeriods[R.tuneIdx];
+                if (v < 8.5f || t < R.trafficUntil || t < R.blockedUntil) {
+                    R.tuneSlotAt = 0;  // not at full tilt (a start, a bend, traffic): this slot starts over
+                } else {
+                    if (!R.tuneSlotAt) { R.tuneSlotAt = t; R.tuneSum = 0; R.tuneN = 0; }
+                    if (t - R.tuneSlotAt > 1500) { R.tuneSum += v; ++R.tuneN; }  // the first 1.5 s settle into the rhythm
+                    if (t - R.tuneSlotAt > 4000 && R.tuneN > 0) {
+                        R.tuneMean[R.tuneIdx] = R.tuneSum / R.tuneN;
+                        TG_INFO("flat out rhythm: a press every %d ms -> %.2f m/s", kPeriods[R.tuneIdx], R.tuneMean[R.tuneIdx]);
+                        R.tuneSlotAt = 0;
+                        if (++R.tuneIdx >= 5) {
+                            int b = 0;
+                            for (int i = 1; i < 5; ++i)
+                                if (R.tuneMean[i] > R.tuneMean[b]) b = i;
+                            R.bestPeriod = kPeriods[b];
+                            R.tuned = true;
+                            TG_INFO("flat out rhythm: the fastest is every %d ms (%.2f m/s) - kept for this ride", R.bestPeriod, R.tuneMean[b]);
+                        }
+                    }
+                }
+            }
+        }
         if (v < vt * 0.95f && t >= R.nextTap) {
             R.letGoUntil = t + (S.flatHold ? 80 : S.flatPressMs);  // tap: pressed until then; hold: let go until then
-            R.nextTap = t + S.flatSpurMs;
+            R.nextTap = t + period;
         }
         spur = S.flatHold ? t >= R.letGoUntil : t < R.letGoUntil;
         if (v > R.topV + 0.5f) {

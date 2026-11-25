@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.8 — 2026-11-24
+- Flat out finds the horse's fastest spur rhythm by itself: near top speed it tries a press every 300, 350, 400, 450
+  and 520 ms for 4 s each and keeps the fastest for the ride (FlatOutSpurMs=0, the default; a number fixes it). A press
+  every 450 ms already reached 11.8 m/s in play (single taps every 0.9 s: 10.0).
 - Traffic: riders, wagons and people in a corridor ahead are watched every 0.1 s; within 3 s of reaching them the horse
   drops to a trot (a walk when close) and swerves away for a moment (Traffic, TrafficSeconds, TrafficSwerve). Flat out
   ran into another rider and threw Arthur (25.11); the look-ahead ray only saw what was dead ahead.
