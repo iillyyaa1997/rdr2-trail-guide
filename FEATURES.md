@@ -38,8 +38,15 @@ Status: ✅ works in game (checked, date) · 🟡 built, partly checked · ⬜ b
 
 ## Speed
 - ✅ Three speeds, next one with D-pad right / L (checked: L switched trot → gallop 17.11)
-- ⬜ Flat out (0.1.8, his ask 24.11): a fourth step on horseback, spurs up to the horse's top speed, no trot on bends,
-  gallop while the horse's stamina is low — not tested in game yet
+- ✅ Flat out (0.1.8, his ask 24.11): a fourth step on horseback, spurs up to the horse's top speed, no trot on bends,
+  gallop while the horse's stamina is low; the spur rhythm is searched per ride (his rides 25.11: every 120–170 ms,
+  12.5 m/s, peaks 12.9–14.4)
+- ✅ Traffic (0.1.8, v3 25.11): riders, wagons, walkers and animals are passed in a lane beside the path chosen early
+  from both speeds; the pace is kept when the lane can be reached in time, slowed only as far as needed, the brake only
+  before a real touch. Test window 25.11: two oncoming riders mid-road passed at 12–13 m/s, a busy stretch (two riders
+  and a wagon) at 6–11 m/s, no falls after the last fixes (two falls during the tuning, both fixed)
+- ✅ No waypoint: follows the job's GPS route (window 25.11: «по маршруту задания» with a test route); ⬜ a real
+  prisoner delivery
 - ✅ Trot 4.2–5.0 m/s, gallop 8–9 m/s (17.11); walk ⬜ measured (1.5 m/s with a plain forward stick)
 - Starting speeds: horse trot, on foot walk, wagon medium (TrailGuide.ini)
 
