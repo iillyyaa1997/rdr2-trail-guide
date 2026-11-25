@@ -25,5 +25,7 @@ void setStep(int step);
 void testSpur(int periodMs, int pressMs, bool hold);  // flat out spur rhythm (tests)
 void logFor(int seconds);  // speed / distance / task status every 500 ms
 void setSteerCamera(bool camera);
+// tests: the point `metres` along the path ahead of the horse, `side` metres to its right; false: no path
+bool pathPointAhead(float metres, float side, Vector3& out);
 
 }  // namespace tg::autopilot

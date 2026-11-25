@@ -62,6 +62,21 @@ struct PathFrame {
         }
         return found;
     }
+    // the point s metres along the path (past the end: on along the last piece), its direction there
+    bool pointAt(float s, float& x, float& y, float& tx, float& ty) const {
+        if (xs.size() < 2) return false;
+        size_t i = 0;
+        while (i + 2 < xs.size() && cum[i + 1] < s) ++i;
+        float sx = xs[i + 1] - xs[i], sy = ys[i + 1] - ys[i];
+        float L = std::hypot(sx, sy);
+        if (L < 0.01f) return false;
+        tx = sx / L;
+        ty = sy / L;
+        float t = s - cum[i];
+        x = xs[i] + tx * t;
+        y = ys[i] + ty * t;
+        return true;
+    }
 };
 
 struct Params {

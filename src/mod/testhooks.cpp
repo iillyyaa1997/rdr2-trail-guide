@@ -76,7 +76,7 @@ static void run(const std::vector<std::string>& a) {
             TG_INFO("test: route off");
         } else if (a.size() >= 3) {
             float x = float(num(1, 0)), y = float(num(2, 0));
-            MAP::START_GPS_MULTI_ROUTE(MISC::GET_HASH_KEY("COLOR_YELLOW"), true, true);
+            MAP::START_GPS_MULTI_ROUTE(MISC::GET_HASH_KEY("COLOR_YELLOW"), false, true);  // not re-routed from Arthur as he rides (25.11)
             MAP::ADD_POINT_TO_GPS_MULTI_ROUTE(p.x, p.y, p.z, false);
             MAP::ADD_POINT_TO_GPS_MULTI_ROUTE(x, y, p.z, false);
             MAP::SET_GPS_MULTI_ROUTE_RENDER(true);
@@ -137,6 +137,35 @@ static void run(const std::vector<std::string>& a) {
         }
         TG_INFO("test: rider %d on horse %d at %.0f m ahead, %.0f m to the side%s", m, h, num(1, 80), num(2, 0),
                 a.size() > 3 && a[3] == "pass" ? ", passing down its lane" : "");
+    } else if (cmd == "onpath") {
+        // onpath man|rider|wagon <metres along the path> <side m> [speed]: a road user ON the autopilot's path ahead;
+        // a rider or a wagon comes down the path toward Arthur (traffic v3 tests, 25.11)
+        Vector3 at, back;
+        if (a.size() < 4 || !autopilot::pathPointAhead(float(num(2, 80)), float(num(3, 0)), at)) {
+            TG_INFO("test: onpath - no path (autopilot not running?)");
+            return;
+        }
+        float z = at.z;
+        if (groundZ(at.x, at.y, z, 2000)) at.z = z;
+        back = add(p, Vector3(0, 0, 0));
+        Vector3 r(fwd.y, -fwd.x, 0);
+        back = add(back, scale(r, float(num(3, 0))));
+        Ped m = 0;
+        if (a[1] == "man") {
+            m = spawnPed("A_M_M_RANCHER_01", at, 0);
+            if (m) { g_spawned.push_back(m); PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m, true); TASK::TASK_STAND_STILL(m, -1); }
+        } else if (a[1] == "rider") {
+            Ped h = spawnPed("A_C_Horse_KentuckySaddle_Black", at, 0);
+            m = spawnPed("A_M_M_RANCHER_01", add(at, Vector3(1, 0, 0)), 0);
+            if (h && m) {
+                g_spawned.push_back(h);
+                g_spawned.push_back(m);
+                PED::SET_PED_ONTO_MOUNT(m, h, -1, true);
+                PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m, true);
+                TASK::TASK_GO_TO_COORD_ANY_MEANS(m, back.x, back.y, back.z, float(num(4, 3.0)), 0, false, 0, -1.0f);
+            }
+        }
+        TG_INFO("test: onpath %s %d at %.0f m along the path, %.1f m to the side", a[1].c_str(), m, num(2, 80), num(3, 0));
     } else if (cmd == "man") {
         // man [metres] [side m]: a man standing on the road ahead (traffic v3 test, 25.11)
         Vector3 r(fwd.y, -fwd.x, 0);

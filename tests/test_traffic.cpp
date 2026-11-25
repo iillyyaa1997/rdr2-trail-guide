@@ -150,6 +150,13 @@ int main() {
         CHECK(s < 0.0f);
         CHECK(f.project(30.0f, 60.0f, s, d, tx, ty));  // past the end, beside the last piece's extension
         CHECK(s > 40.0f);
+        float x, y;
+        CHECK(f.pointAt(10.0f, x, y, tx, ty));
+        CHECK(std::fabs(x) < 0.01f && std::fabs(y - 10.0f) < 0.01f && ty > 0.99f);
+        CHECK(f.pointAt(37.07f, x, y, tx, ty));  // half way along the bend piece
+        CHECK(std::fabs(x - 5.0f) < 0.05f && std::fabs(y - 35.0f) < 0.05f);
+        CHECK(f.pointAt(100.0f, x, y, tx, ty));  // past the end
+        CHECK(x > 30.0f);
     }
     // two walkers side by side across our line: the side once taken is kept
     {

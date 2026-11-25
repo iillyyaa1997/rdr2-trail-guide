@@ -304,12 +304,14 @@ struct Reins {
     int trafficBrakeUntil = 0, crowdUntil = 0, trafficSeenAt = 0, trafficSteerAt = 0, trafficCappedAt = 0;
     int trafficLoggedCap = 3;
     bool trafficLoggedBrake = false;
-    float trafficSteer = 0, trafficTarget = 0;
+    float lane = 0, laneTarget = 0, laneAhead = 8.0f;  // metres right of the path the horse keeps to pass someone
+    int laneAt = 0, laneSeenAt = 0;
     float want = 0, cam = 0;
     bool winded = false;  // flat out paused: the horse's stamina ran low, a gallop until it is back up
     bool flatLogged = false;
 };
 static Reins R;
+static traffic::PathFrame g_trafficFrame;  // the path ahead, rebuilt by the traffic check every 0.1 s
 static int g_postBrakeUntil = 0;  // a short pull on the reins after arriving
 static int g_nextLineTry = 0;     // no GPS line yet (a route still being drawn): look again every 5 s while riding
 
@@ -408,7 +410,7 @@ static void reinsDrive(Entity horse, Mode mode) {
             // From the path point behind us, so our own place is measured on it too: everything is placed relative to
             // our line, parallel to the path (25.11 window: mid-swerve, 1 m off the path, a man 1 m off it on the same
             // side read as clear of us - Arthur was thrown)
-            static traffic::PathFrame frame;
+            traffic::PathFrame& frame = g_trafficFrame;
             size_t from = R.idx > 0 && R.idx <= R.pts.size() ? R.idx - 1 : R.pts.size();
             frame.xs.assign(1, from < R.pts.size() ? R.pts[from].x : hp.x);
             frame.ys.assign(1, from < R.pts.size() ? R.pts[from].y : hp.y);
@@ -488,13 +490,21 @@ static void reinsDrive(Entity horse, Mode mode) {
             P.maxSteerDeg = S.trafficSwerve;
             traffic::Body me = mode == Mode::Wagon ? traffic::Body{3.0f, 1.3f} : traffic::Body{1.3f, 0.5f};
             int gaitNow = mode == Mode::Wagon ? 2 : g_stepNow[int(mode)];
-            int prefer = R.trafficTarget < -0.5f ? 1 : R.trafficTarget > 0.5f ? -1 : 0;  // the side being taken (heading + = left)
+            int prefer = R.laneTarget > e0 + 0.3f ? 1 : R.laneTarget < e0 - 0.3f ? -1 : 0;  // the side being taken
             traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer);
+            if (vMe < 2.0f) d = traffic::Decision{};  // barely moving: the others walk round us (a dog at a standstill read as a threat)
             if (d.plan.crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d near our line ahead - a gallop at most for now", d.plan.crowd);
             if (d.plan.crowd >= 3) R.crowdUntil = tn + 4000;
             if (d.plan.any) {
                 R.trafficSeenAt = tn;
-                R.trafficTarget = -d.plan.steerDeg;  // the game's heading grows to the left
+                // a lane beside the path: the shift from where we are now, held until it is passed; the aim point
+                // that close ahead that the swerve's angle comes out as the plan's (25.11 window: a swerve added to the
+                // heading was undone by the aim point pulling back onto the path - two riders met us 0.4 m off)
+                float want = std::max(-P.maxShift, std::min(P.maxShift, e0 + d.plan.shift));
+                if (std::fabs(want - R.laneTarget) > 0.2f || R.laneSeenAt == 0) R.laneTarget = want;
+                float tanA = std::tan(std::max(1.0f, std::fabs(d.plan.steerDeg)) * 0.0174533f);
+                R.laneAhead = std::max(4.0f, std::min(std::max(6.0f, vMe * 0.8f), std::fabs(d.plan.shift) / tanA));
+                R.laneSeenAt = tn;
                 if (d.cap < 3) {
                     if (tn >= R.trafficUntil) R.trafficCappedAt = tn;
                     R.trafficCap = d.cap;
@@ -516,7 +526,9 @@ static void reinsDrive(Entity horse, Mode mode) {
                             d.plan.shift >= 0 ? "right" : "left");
                 }
             } else if (tn - R.trafficSeenAt > 400) {
-                R.trafficTarget = 0;  // passed: back onto the path
+                R.laneTarget = 0;  // passed: back onto the path
+                R.laneSeenAt = 0;
+                R.laneAhead = std::max(6.0f, vMe * 0.8f);
                 if (R.trafficLogged) {
                     if (R.trafficLoggedCap < 3) TG_INFO("traffic: passed - pace back after %.1f s", (tn - R.trafficCappedAt) / 1000.0f);
                     R.trafficLogged = 0;
@@ -525,12 +537,17 @@ static void reinsDrive(Entity horse, Mode mode) {
                 }
             }
         }
-        // the swerve eases in and out, up to 120 degrees a second, so the horse does not jerk
-        float dt = R.trafficSteerAt ? std::min(0.1f, (tn - R.trafficSteerAt) / 1000.0f) : 0.0f;
-        R.trafficSteerAt = tn;
-        float step = 120.0f * dt, diff = R.trafficTarget - R.trafficSteer;
-        R.trafficSteer += std::max(-step, std::min(step, diff));
-        R.want = R.want + R.trafficSteer;
+        // the lane eases in and out (8 m/s sideways at most) and the horse heads for the path point laneAhead metres on,
+        // moved over by the lane
+        float dt = R.laneAt ? std::min(0.1f, (tn - R.laneAt) / 1000.0f) : 0.0f;
+        R.laneAt = tn;
+        float step = 8.0f * dt, diff = R.laneTarget - R.lane;
+        R.lane += std::max(-step, std::min(step, diff));
+        if (std::fabs(R.lane) > 0.05f || R.laneSeenAt) {
+            float ls, le, ltx, lty, ax, ay, atx, aty;
+            if (g_trafficFrame.project(hp.x, hp.y, ls, le, ltx, lty) && g_trafficFrame.pointAt(ls + R.laneAhead, ax, ay, atx, aty))
+                R.want = headingTo(hp, Vector3(ax + aty * R.lane, ay - atx * R.lane, hp.z));
+        }
     }
     R.cam = CAMERA::GET_GAMEPLAY_CAM_ROT(2).z;
     // The stick steers as seen from the camera, like on foot (window 17.11, pad override: stick forward turned the horse
@@ -1172,6 +1189,25 @@ void setStep(int step) {
 }
 
 void setSteerCamera(bool camera) { S.steerCamera = camera; }
+
+bool pathPointAhead(float metres, float side, Vector3& out) {
+    if (!running() || R.pts.empty() || R.idx >= R.pts.size()) return false;
+    Vector3 a = pos(player());
+    float left = metres;
+    for (size_t i = R.idx; i < R.pts.size(); ++i) {
+        Vector3 b = R.pts[i];
+        float L = dist2d(a, b);
+        if (L >= left || i + 1 == R.pts.size()) {
+            float t = L > 0.01f ? std::min(1.0f, left / L) : 0.0f;
+            float ux = L > 0.01f ? (b.x - a.x) / L : 0.0f, uy = L > 0.01f ? (b.y - a.y) / L : 1.0f;
+            out = Vector3(a.x + (b.x - a.x) * t + uy * side, a.y + (b.y - a.y) * t - ux * side, a.z + (b.z - a.z) * t);
+            return true;
+        }
+        left -= L;
+        a = b;
+    }
+    return false;
+}
 
 void logFor(int seconds) { g_logUntil = now() + seconds * 1000; }
 
