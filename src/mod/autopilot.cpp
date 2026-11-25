@@ -300,6 +300,7 @@ struct Reins {
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0;
     int nextTraffic = 0, trafficUntil = 0, trafficStep = 3, trafficLogged = 0;  // oncoming riders, wagons, walkers (25.11)
+    int trafficBrakeUntil = 0, crowdUntil = 0;
     float trafficSteer = 0;
     float want = 0, cam = 0;
     bool winded = false;  // flat out paused: the horse's stamina ran low, a gallop until it is back up
@@ -398,7 +399,11 @@ static void reinsDrive(Entity horse, Mode mode) {
             float vMe = ENTITY::GET_ENTITY_SPEED(horse);
             float hr = ENTITY::GET_ENTITY_HEADING(horse) * 0.0174533f;
             float fx = -std::sin(hr), fy = std::cos(hr), rx = fy, ry = -fx;  // forward and right
-            float reach = 8.0f + vMe * 3.0f, bestTtc = 1e9f, bestSide = 0, bestAhead = 0;
+            // 25.11 second ride: seen 13 m off at 10.7 m/s (1.4 s) a trot came too late and Arthur was thrown - farther
+            // and earlier at speed, a real brake when close, and no flat out on a busy road
+            float reach = 10.0f + vMe * 4.0f, bestTtc = 1e9f, bestSide = 0, bestAhead = 0;
+            float ttcLimit = S.trafficTtc * (vMe > 10.0f ? 1.5f : 1.0f);
+            int crowd = 0;
             Entity bestE = 0;
             Ped pl = player();
             int group = PED::GET_PED_GROUP_INDEX(pl);
@@ -407,6 +412,7 @@ static void reinsDrive(Entity horse, Mode mode) {
                 float dx = q.x - hp.x, dy = q.y - hp.y;
                 if (std::fabs(q.z - hp.z) > 4.0f) return;
                 float ahead = dx * fx + dy * fy, side = dx * rx + dy * ry;
+                if (ahead > 0.0f && ahead < 50.0f && std::fabs(side) < 12.0f) ++crowd;  // the road ahead is busy
                 if (ahead < 1.0f || ahead > reach) return;
                 if (std::fabs(side) > halfWidth + 1.2f + ahead * 0.06f) return;  // a corridor a little wider farther out
                 Vector3 ve = ENTITY::GET_ENTITY_VELOCITY(e, 0);
@@ -428,11 +434,14 @@ static void reinsDrive(Entity horse, Mode mode) {
             int nv = worldGetAllVehicles(veh, 128);
             for (int i = 0; i < nv; ++i)
                 if (veh[i] != g_wagon && ENTITY::DOES_ENTITY_EXIST(veh[i])) consider(veh[i], 1.6f);
-            if (bestE && bestTtc < S.trafficTtc) {
+            if (crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d on the road ahead - a gallop at most for now", crowd);
+            if (crowd >= 3) R.crowdUntil = tn + 8000;
+            if (bestE && bestTtc < ttcLimit) {
                 R.trafficUntil = tn + 1200;
-                R.trafficStep = bestTtc < S.trafficTtc * 0.45f ? 0 : 1;  // close: a walk, else a trot
+                R.trafficStep = bestTtc < ttcLimit * 0.45f ? 0 : 1;  // close: a walk, else a trot
+                if (bestTtc < 2.0f && vMe > 6.0f) R.trafficBrakeUntil = tn + 250;  // the horse's brake (RB / the stop control)
                 // swerve away from it: to the left of something on the right (side > 0) and the other way round
-                float k = std::min(1.0f, (S.trafficTtc - bestTtc) / S.trafficTtc + 0.4f);
+                float k = std::min(1.0f, (ttcLimit - bestTtc) / ttcLimit + 0.4f);
                 R.trafficSteer = (bestSide >= 0 ? 1.0f : -1.0f) * S.trafficSwerve * k;
                 if (bestTtc < 1.2f && vMe > 6.0f) R.coastUntil = tn + 300;
                 if (R.trafficLogged != bestE) {
@@ -495,6 +504,7 @@ static void reinsDrive(Entity horse, Mode mode) {
     }
     bool blockedAhead = t < R.blockedUntil;
     if (t < R.trafficUntil && step > R.trafficStep && mode != Mode::Wagon) step = R.trafficStep;
+    if (t < R.crowdUntil && step > 2 && mode != Mode::Wagon) step = 2;
     if (t < R.trafficUntil && mode == Mode::Wagon) step = 0;
     // a wagon off the road goes slowly: across a bank on a bend one tipped and threw Arthur out (18.11)
     if (mode == Mode::Wagon && !g_roadLeg && !gpsline::active()) step = 0;
@@ -600,10 +610,12 @@ static void reinsDrive(Entity horse, Mode mode) {
         R.tapUntil = t + 80;
         R.nextTap = t + tapGap;
     }
-    if (spur) PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseSprint, 1.0f);
+    if (spur && t >= R.trafficBrakeUntil) PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseSprint, 1.0f);
     // too fast: the stop control for the keyboard, and for the pad (no brake button known) the stick let go for a
     // moment — the horse or the team eases off by itself
-    if (t < R.brakeUntil) {
+    bool trafficBrake = t < R.trafficBrakeUntil;
+    if (trafficBrake) spur = false;
+    if (t < R.brakeUntil || trafficBrake) {
         PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseStop, 1.0f);
     } else if (mode == Mode::Wagon ? v > vt * 1.25f + 0.5f : v > vt * 1.6f + 0.5f) {
         // a horse a little too fast just gets no more taps and eases off by itself: letting the stick go every 0.8 s
@@ -619,7 +631,7 @@ static void reinsDrive(Entity horse, Mode mode) {
         lr *= 0.5f;
     }
     // the same through the gamepad: left stick (XInput Y up = forward), A = the horse's speed button
-    if (S.padSteer) input::padOverride(lr, -ud, spur ? 0x1000 : 0);
+    if (S.padSteer) input::padOverride(lr, -ud, (spur ? 0x1000 : 0) | (trafficBrake ? 0x0200 : 0));  // A spur, RB brake
 }
 
 static void issue() {
