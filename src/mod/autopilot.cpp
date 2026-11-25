@@ -411,17 +411,42 @@ static void reinsDrive(Entity horse, Mode mode) {
             // our line, parallel to the path (25.11 window: mid-swerve, 1 m off the path, a man 1 m off it on the same
             // side read as clear of us - Arthur was thrown)
             traffic::PathFrame& frame = g_trafficFrame;
-            size_t from = R.idx > 0 && R.idx <= R.pts.size() ? R.idx - 1 : R.pts.size();
-            frame.xs.assign(1, from < R.pts.size() ? R.pts[from].x : hp.x);
-            frame.ys.assign(1, from < R.pts.size() ? R.pts[from].y : hp.y);
+            // on the GPS line the reins hold only the next point: the frame takes the walked line ahead (~200 m)
+            static std::vector<Vector3> line;
+            static Vector3 lineBehind;
+            static bool haveBehind = false;
+            const std::vector<Vector3>* src = &R.pts;
+            size_t first = R.idx;
+            Vector3 start = hp;
+            if (gpsline::active() && R.pts.size() <= 1) {
+                gpsline::pointsAhead(line);
+                if (!line.empty()) {
+                    if (haveBehind && dist2d(lineBehind, line.front()) > 0.5f && dist2d(lineBehind, line.front()) < 30.0f) start = lineBehind;
+                    src = &line;
+                    first = 0;
+                }
+            } else if (R.idx > 0 && R.idx <= R.pts.size()) {
+                start = R.pts[R.idx - 1];
+            }
+            // the line point we last headed for becomes the one behind us once reached: our own offset is measured on it
+            if (src == &line && !line.empty()) {
+                static Vector3 lastFront;
+                if (dist2d(lastFront, line.front()) > 0.5f) {
+                    if (lastFront.x != 0.0f || lastFront.y != 0.0f) { lineBehind = lastFront; haveBehind = true; }
+                    lastFront = line.front();
+                }
+            }
+            frame.xs.assign(1, start.x);
+            frame.ys.assign(1, start.y);
             float run = 0;
-            for (size_t i = R.idx; i < R.pts.size() && run < reach + 10.0f; ++i) {
+            for (size_t i = first; i < src->size() && run < reach + 10.0f; ++i) {
+                const Vector3& q = (*src)[i];
                 float lx = frame.xs.back(), ly = frame.ys.back();
-                float seg = std::hypot(R.pts[i].x - lx, R.pts[i].y - ly);
+                float seg = std::hypot(q.x - lx, q.y - ly);
                 if (seg < 0.5f) continue;
                 run += seg;
-                frame.xs.push_back(R.pts[i].x);
-                frame.ys.push_back(R.pts[i].y);
+                frame.xs.push_back(q.x);
+                frame.ys.push_back(q.y);
             }
             if (frame.xs.size() < 2) {  // no path: straight on along the heading
                 frame.xs.push_back(hp.x + fx * (reach + 10.0f));
@@ -1191,22 +1216,12 @@ void setStep(int step) {
 void setSteerCamera(bool camera) { S.steerCamera = camera; }
 
 bool pathPointAhead(float metres, float side, Vector3& out) {
-    if (!running() || R.pts.empty() || R.idx >= R.pts.size()) return false;
-    Vector3 a = pos(player());
-    float left = metres;
-    for (size_t i = R.idx; i < R.pts.size(); ++i) {
-        Vector3 b = R.pts[i];
-        float L = dist2d(a, b);
-        if (L >= left || i + 1 == R.pts.size()) {
-            float t = L > 0.01f ? std::min(1.0f, left / L) : 0.0f;
-            float ux = L > 0.01f ? (b.x - a.x) / L : 0.0f, uy = L > 0.01f ? (b.y - a.y) / L : 1.0f;
-            out = Vector3(a.x + (b.x - a.x) * t + uy * side, a.y + (b.y - a.y) * t - ux * side, a.z + (b.z - a.z) * t);
-            return true;
-        }
-        left -= L;
-        a = b;
-    }
-    return false;
+    if (!running()) return false;
+    Vector3 me = pos(player());
+    float ps, pd, tx, ty, x, y;
+    if (!g_trafficFrame.project(me.x, me.y, ps, pd, tx, ty) || !g_trafficFrame.pointAt(ps + metres, x, y, tx, ty)) return false;
+    out = Vector3(x + ty * side, y - tx * side, me.z);
+    return true;
 }
 
 void logFor(int seconds) { g_logUntil = now() + seconds * 1000; }

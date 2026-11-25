@@ -4,6 +4,7 @@
 // team) follows those points: the same roads, bends and turns as the red line. Replaces the invisible pacer cart.
 #pragma once
 #include <string>
+#include <vector>
 
 #include "sdk/invoker.h"
 
@@ -18,6 +19,7 @@ bool active();
 void tick(const Vector3& me);                    // walks the line further ahead, notices a new route
 bool nextPoint(const Vector3& me, Vector3& out);  // the line point to head for
 bool onLine(const Vector3& me);                   // Arthur rides on the line (a few metres off at most)
+void pointsAhead(std::vector<Vector3>& out);      // the walked line points not reached yet (traffic's frame)
 bool done(const Vector3& me);                     // the line ends here, short of the waypoint (a waypoint off the road)
 bool lost();                                      // the GPS route went away
 std::string describe();                           // one line for logs and tests

@@ -91,7 +91,8 @@ struct Params {
 struct Gap {
     int id = 0;
     float t = 0;           // seconds to the closest approach
-    float lo = 0, hi = 0;  // a side offset of our line (metres, + right) inside (lo, hi) hits it
+    float lo = 0, hi = 0;  // a side offset of our line (metres, + right) inside (lo, hi) comes too close
+    float coreLo = 0, coreHi = 0;  // inside these the bodies touch (the kept gap left out)
 };
 
 // where `o` is at its closest approach while we ride straight along the path at v m/s; false: not on our way
@@ -112,6 +113,9 @@ inline bool gapOf(const Other& o, float v, const Body& me, const Params& P, Gap&
     g.t = t;
     g.lo = my - c;
     g.hi = my + c;
+    float core = me.halfWid + eSide + 0.3f;
+    g.coreLo = my - core;
+    g.coreHi = my + core;
     return true;
 }
 
@@ -122,6 +126,7 @@ struct Plan {
     float shift = 0;       // metres to move sideways (+ right) to pass everything clear
     float steerDeg = 0;    // heading off the path (+ right) that makes the shift in time
     bool fits = true;      // that swerve is within maxSteerDeg (else the widest swerve, and slow down)
+    bool core = false;     // on our line now we would touch it, not just pass close (only then a hard slow-down)
     int crowd = 0;         // road users near our line within the horizon
 };
 
@@ -171,8 +176,10 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     bool room = clearShift(gaps, P.maxShift, s, prefer);
     // the ones that block our line now are what the swerve must beat in time
     float tFirst = 1e9f;
-    for (const Gap& g : gaps)
+    for (const Gap& g : gaps) {
         if (0.0f > g.lo && 0.0f < g.hi && g.t < tFirst) { tFirst = g.t; p.id = g.id; }
+        if (0.0f > g.coreLo && 0.0f < g.coreHi) p.core = true;
+    }
     if (tFirst > 1e8f) return p;  // our line is clear
     p.any = true;
     p.t = tFirst;
@@ -226,6 +233,13 @@ inline Decision decide(const std::vector<Other>& others, float v, int gait, cons
         }
     }
     if (d.cap == 3) d.cap = 1;  // no pace fits: a trot and the widest swerve
+    if (!d.plan.core) {
+        // only the kept gap is short, the bodies would not touch: within a second nothing slows (a last-moment brake
+        // for a rider passing 2.1 m off cost the pace for nothing, window 25.11), earlier one gait down at most
+        if (d.plan.t < 1.0f) d.cap = 3;
+        else d.cap = std::max(d.cap, std::min(gait, 3) - 1);
+        return d;
+    }
     // the horse does not shed speed at once: down to a trot soon, or a gallop very soon, needs the brake
     d.brake = v > 6.0f && ((d.cap <= 1 && d.plan.t < 2.0f) || (d.cap == 2 && d.plan.t < 1.2f && v > gaitV[2] + 1.5f));
     return d;

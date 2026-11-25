@@ -198,6 +198,11 @@ bool nextPoint(const Vector3& me, Vector3& out) {
 
 bool onLine(const Vector3&) { return g_on && g_onLine; }
 
+void pointsAhead(std::vector<Vector3>& out) {
+    out.clear();
+    if (g_on) out.assign(g_ahead.begin(), g_ahead.end());
+}
+
 bool done(const Vector3& me) { return g_on && g_complete && (g_ahead.empty() || (g_ahead.size() == 1 && dist2d(g_ahead.front(), me) < 25.0f)); }
 
 bool lost() { return g_on && g_misses >= 3; }

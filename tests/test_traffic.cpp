@@ -178,6 +178,12 @@ int main() {
         CHECK(gapOf(o, 13.0f, kHorse, P, g2));
         CHECK((g1.hi - g1.lo) > (g2.hi - g2.lo) + 0.5f);
     }
+    // a rider passing 2.1 m off, 0.4 s away: the kept gap is short but nobody touches - no brake, no slow-down
+    {
+        auto d = decide({at(6, 2.1f, -6, 0, kRider)}, 12.0f, 3, kGaits, kHorse, P);
+        CHECK(!d.brake);
+        CHECK(d.cap == 3);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }
