@@ -553,7 +553,8 @@ static void reinsDrive(Entity horse, Mode mode) {
     bool flat = mode != Mode::Wagon && step == 3 && t >= R.backUntil && v > 0.8f && std::fabs(err) < 45.0f;
     bool spur = false;
     if (flat) {
-        static const int kPeriods[5] = {300, 350, 400, 450, 520};
+        // 25.11 «я жму очень быстро»: mashing rates too, down to ~8 presses a second
+        static const int kPeriods[5] = {120, 170, 240, 330, 450};
         int period = S.flatSpurMs;
         if (S.flatSpurMs <= 0) {  // auto: search the rhythm near top speed, then keep the fastest
             if (R.tuned) {
@@ -582,7 +583,9 @@ static void reinsDrive(Entity horse, Mode mode) {
             }
         }
         if (v < vt * 0.95f && t >= R.nextTap) {
-            R.letGoUntil = t + (S.flatHold ? 80 : S.flatPressMs);  // tap: pressed until then; hold: let go until then
+            // a fast rhythm needs a short press: half the period at most, so the button is up between presses
+            int press = std::min(S.flatPressMs, std::max(50, period / 2));
+            R.letGoUntil = t + (S.flatHold ? 80 : press);  // tap: pressed until then; hold: let go until then
             R.nextTap = t + period;
         }
         spur = S.flatHold ? t >= R.letGoUntil : t < R.letGoUntil;
