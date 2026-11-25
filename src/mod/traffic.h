@@ -153,7 +153,9 @@ inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out,
     bool found = false;
     float best = 0, bestCost = 1e9f;
     for (float s : cand) {
-        if (std::fabs(s) > maxShift || blocked(s)) continue;
+        // the side being kept may go 0.7 m further: at the edge of reach the lane flickered in and out (a wagon, 25.11)
+        float reach = maxShift + (prefer != 0 && (s > 0) == (prefer > 0) ? 0.7f : 0.0f);
+        if (std::fabs(s) > reach || blocked(s)) continue;
         float cost = std::fabs(s - base) + 0.3f * std::fabs(s);
         if (prefer != 0 && std::fabs(s) > 0.3f && (s > 0) != (prefer > 0)) cost += 4.0f;
         if (prefer == 0 && std::fabs(s) > 0.3f && s < 0) cost += 0.05f;  // ties: to the right
@@ -204,18 +206,23 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
         // wherever the horse had drifted to walked it out to 5 m off the path), else where we are, within reach
         p.id = idPath;
         p.t = tPath;
-        bool keepClear = keep != 0.0f && std::fabs(keep) <= P.maxShift;
+        bool keepClear = keep != 0.0f && std::fabs(keep) <= P.maxShift + 0.7f;
         for (const Gap& g : gaps)
             if (inside(keep, g.lo, g.hi)) keepClear = false;
-        p.lane = keepClear ? keep : std::max(-P.maxShift, std::min(P.maxShift, base));
+        p.lane = keepClear ? keep : std::max(-P.maxShift - 0.7f, std::min(P.maxShift + 0.7f, base));
         p.shift = p.lane - base;
         return p;
     }
     p.t = tFirst;
     if (!room) {
-        // no clear lane within reach: the widest swerve toward the nearer edge of the first one, and slow down
-        for (const Gap& g : gaps)
-            if (g.id == p.id) L = (g.hi - base < base - g.lo) ? g.hi : g.lo;
+        // no clear lane within reach: as far as we may go on the side being kept (else the nearer edge of the first one,
+        // which is kept from then on), and slow down - a lane picked afresh each tick crossed back and forth (thrown, 25.11)
+        if (prefer != 0) {
+            L = prefer > 0 ? P.maxShift : -P.maxShift;
+        } else {
+            for (const Gap& g : gaps)
+                if (g.id == p.id) L = (g.hi - base < base - g.lo) ? g.hi : g.lo;
+        }
         p.lane = std::max(-P.maxShift, std::min(P.maxShift, L));
         p.shift = p.lane - base;
         p.steerDeg = p.shift >= 0 ? P.maxSteerDeg : -P.maxSteerDeg;

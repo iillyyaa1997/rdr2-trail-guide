@@ -222,6 +222,16 @@ int main() {
         CHECK(p.any);
         CHECK(p.lane < 0);
     }
+    // an oncoming wagon and its team over the middle: the kept right side holds tick after tick, whatever the reach
+    {
+        std::vector<Other> w = {at(40, 0.0f, -5, 0, Body{3.0f, 1.2f}, 1), at(44, -0.8f, -5, 0, kRider, 2), at(44, 0.8f, -5, 0, kRider, 3)};
+        w[1].crowd = w[2].crowd = false;
+        for (float base : {0.0f, 0.5f, 1.5f, 2.5f}) {
+            auto p = plan(w, 12.0f, kHorse, P, +1, base, 3.0f);
+            CHECK(p.any);
+            CHECK(p.lane > 0);
+        }
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }
