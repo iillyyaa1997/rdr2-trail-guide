@@ -519,7 +519,7 @@ static void reinsDrive(Entity horse, Mode mode) {
             traffic::Body me = mode == Mode::Wagon ? traffic::Body{3.0f, 1.3f} : traffic::Body{1.3f, 0.5f};
             int gaitNow = mode == Mode::Wagon ? 2 : g_stepNow[int(mode)];
             int prefer = R.laneTarget > 0.3f ? 1 : R.laneTarget < -0.3f ? -1 : 0;  // the side being taken
-            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer, e0);
+            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer, e0, R.laneTarget);
             if (vMe < 2.0f) d = traffic::Decision{};  // barely moving: the others walk round us (a dog at a standstill read as a threat)
             if (d.plan.crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d near our line ahead - a gallop at most for now", d.plan.crowd);
             if (d.plan.crowd >= 3) R.crowdUntil = tn + 4000;
@@ -548,10 +548,10 @@ static void reinsDrive(Entity horse, Mode mode) {
                     for (const traffic::Other& o : others)
                         if (o.id == d.plan.id) { ox = o.x; oy = o.y; }
                     static const char* kPace[4] = {"walk", "trot", "gallop", "keep pace"};
-                    TG_INFO("traffic: entity %d model 0x%08X %.0f m ahead, %.1f m to the %s, meet in %.1f s at %.1f m/s -> %s%s, swerve %.0f deg (%.1f m %s)",
-                            d.plan.id, ENTITY::GET_ENTITY_MODEL(d.plan.id), ox, std::fabs(oy), oy >= 0 ? "right" : "left", d.plan.t, vMe,
-                            kPace[d.cap], d.brake ? " + brake" : "", d.plan.steerDeg, std::fabs(d.plan.shift),
-                            d.plan.shift >= 0 ? "right" : "left");
+                    // metres right of the path: it, us, and the lane we keep
+                    TG_INFO("traffic: entity %d model 0x%08X %.0f m ahead at %+.1f m (we %+.1f), meet in %.1f s at %.1f m/s -> %s%s, lane %+.1f, swerve %.0f deg",
+                            d.plan.id, ENTITY::GET_ENTITY_MODEL(d.plan.id), ox, oy, e0, d.plan.t, vMe, kPace[d.cap],
+                            d.brake ? " + brake" : "", d.plan.lane, d.plan.steerDeg);
                 }
             } else if (tn - R.trafficSeenAt > 400) {
                 R.laneTarget = 0;  // passed: back onto the path

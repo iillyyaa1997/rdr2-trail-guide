@@ -209,6 +209,12 @@ int main() {
         auto p = plan({at(-5, 0.0f, -6, 0, kRider)}, 12.0f, kHorse, P, +1, 2.5f);
         CHECK(!p.any);
     }
+    // drifted 5 m off while keeping a 2.7 m lane: the kept lane holds, not the drift
+    {
+        auto p = plan({at(30, 0.0f, -6, 0, kRider)}, 12.0f, kHorse, P, -1, -4.9f, -2.7f);
+        CHECK(p.any);
+        CHECK(std::fabs(p.lane + 2.7f) < 0.01f);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }

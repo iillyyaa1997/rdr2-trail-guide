@@ -170,7 +170,8 @@ inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out,
 // The plan in lanes beside the path (25.11 window: planned from our own line, the swerve was forgotten the moment it
 // had worked - the lane snapped back and forth). `others` are placed relative to the path; `base` is our own offset
 // from it. The lane holds while anything sits on the path ahead, and the horse goes back once it is passed.
-inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P, int prefer = 0, float base = 0) {
+inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P, int prefer = 0, float base = 0,
+                 float keep = 0) {
     Plan p;
     std::vector<Gap> gaps;
     for (const Other& o : others) {
@@ -203,10 +204,14 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     if (tFirst > 1e8f && tPath > 1e8f) return p;  // the path and our line are clear: back onto the path
     p.any = true;
     if (tFirst > 1e8f) {
-        // our line is clear already, the path is not: hold this lane until it is passed
+        // our line is clear already, the path is not: hold the lane being kept while it stays clear (25.11 window: holding
+        // wherever the horse had drifted to walked it out to 5 m off the path), else where we are, within reach
         p.id = idPath;
         p.t = tPath;
-        p.lane = room ? (std::fabs(L - base) < 0.5f || (L > 0) == (base > 0) ? base : L) : base;
+        bool keepClear = keep != 0.0f && std::fabs(keep) <= P.maxShift;
+        for (const Gap& g : gaps)
+            if (inside(keep, g.lo, g.hi)) keepClear = false;
+        p.lane = keepClear ? keep : std::max(-P.maxShift, std::min(P.maxShift, base));
         p.shift = p.lane - base;
         return p;
     }
@@ -249,13 +254,13 @@ struct Decision {
 };
 
 inline Decision decide(const std::vector<Other>& others, float v, int gait, const float gaitV[4], const Body& me,
-                       const Params& P, int prefer = 0, float base = 0) {
+                       const Params& P, int prefer = 0, float base = 0, float keep = 0) {
     Decision d;
-    d.plan = plan(others, v, me, P, prefer, base);
+    d.plan = plan(others, v, me, P, prefer, base, keep);
     if (!d.plan.any || d.plan.fits) return d;
     for (int g = std::min(gait, 3) - 1; g >= 1; --g) {
         if (gaitV[g] >= v) continue;
-        Plan q = plan(others, gaitV[g], me, P, prefer, base);
+        Plan q = plan(others, gaitV[g], me, P, prefer, base, keep);
         if (!q.any || q.fits) {
             d.cap = g;
             d.plan.steerDeg = q.any ? q.steerDeg : d.plan.steerDeg;
