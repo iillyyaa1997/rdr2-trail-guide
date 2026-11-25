@@ -27,6 +27,7 @@ std::string describe();     // one line for the log: buttons mask, sticks, keys
 bool padHookInstall();               // false if no game XInput DLL was found or patching failed (logged)
 void padOverride(float lx, float ly, unsigned short buttons);  // stick -1..1 (ly +1 = forward), XInput button bits
 void padRelease();                   // the real pad again
+void setFakePad(bool on);            // test hook: pad 0 reads as connected (no real pad in a test window)
 std::string padHookInfo();
 
 // test builds: pretend the buttons were pressed

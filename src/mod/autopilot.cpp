@@ -11,6 +11,7 @@
 #include "mod/input.h"
 #include "mod/lang.h"
 #include "mod/gpsline.h"
+#include "mod/traffic.h"
 #include "sdk/natives.gen.h"
 
 namespace tg::autopilot {
@@ -298,10 +299,12 @@ struct Reins {
     bool tuned = false;
     float prevV = 0;
     int prevVAt = 0;
-    int nextProbe = 0, blockedUntil = 0;
-    int nextTraffic = 0, trafficUntil = 0, trafficStep = 3, trafficLogged = 0;  // oncoming riders, wagons, walkers (25.11)
-    int trafficBrakeUntil = 0, crowdUntil = 0;
-    float trafficSteer = 0;
+    int nextProbe = 0, blockedUntil = 0, blockedCap = 1;
+    int nextTraffic = 0, trafficUntil = 0, trafficCap = 3, trafficLogged = 0;  // oncoming riders, wagons, walkers (25.11)
+    int trafficBrakeUntil = 0, crowdUntil = 0, trafficSeenAt = 0, trafficSteerAt = 0, trafficCappedAt = 0;
+    int trafficLoggedCap = 3;
+    bool trafficLoggedBrake = false;
+    float trafficSteer = 0, trafficTarget = 0;
     float want = 0, cam = 0;
     bool winded = false;  // flat out paused: the horse's stamina ran low, a gallop until it is back up
     bool flatLogged = false;
@@ -388,37 +391,43 @@ static void reinsDrive(Entity horse, Mode mode) {
     while (R.idx + 1 < R.pts.size() && dist2d(hp, R.pts[R.idx]) < S.pointReach) ++R.idx;
     Vector3 aim = R.pts.empty() ? g_leg : R.pts[R.idx];
     R.want = headingTo(hp, aim);
-    // traffic (25.11 his play: flat out at 11.8 m/s the horse ran into another rider and threw Arthur - the look-ahead
-    // ray is thin and straight on, a rider a little to the side or closing fast was missed): every 0.1 s the people,
-    // horses and wagons in a corridor ahead; by the time to reach them the pace drops (trot, then walk) and the horse
-    // swerves away from them for a moment
+    float pathHeading = R.want;
+    // traffic v3 (25.11 «слишком сильно тормозит на максимальной скорости, можно умнее»; traffic.h): every 0.1 s where
+    // each rider, wagon and walker will be when we meet it, from both velocities; a swerve that passes it with room
+    // keeps the pace, a slower gait only when a swerve needs one, the brake only when no pace leaves room. v2 dropped
+    // to a trot or a walk with RB for anyone in a wide corridor (a man 2.5 m off the road cost the flat out)
     {
         int tn = now();
         if (S.traffic && tn >= R.nextTraffic) {
             R.nextTraffic = tn + 100;
             float vMe = ENTITY::GET_ENTITY_SPEED(horse);
-            float hr = ENTITY::GET_ENTITY_HEADING(horse) * 0.0174533f;
-            float fx = -std::sin(hr), fy = std::cos(hr), rx = fy, ry = -fx;  // forward and right
-            // 25.11 second ride: seen 13 m off at 10.7 m/s (1.4 s) a trot came too late and Arthur was thrown - farther
-            // and earlier at speed, a real brake when close, and no flat out on a busy road
-            float reach = 10.0f + vMe * 4.0f, bestTtc = 1e9f, bestSide = 0, bestAhead = 0;
-            float ttcLimit = S.trafficTtc * (vMe > 10.0f ? 1.5f : 1.0f);
-            int crowd = 0;
-            Entity bestE = 0;
+            float ph = pathHeading * 0.0174533f;  // the plan's frame: the path's heading, not the swerving horse's
+            float fx = -std::sin(ph), fy = std::cos(ph), rx = fy, ry = -fx;  // forward and right
+            float reach = 15.0f + vMe * 4.5f;
+            static std::vector<traffic::Other> others;
+            others.clear();
             Ped pl = player();
             int group = PED::GET_PED_GROUP_INDEX(pl);
-            auto consider = [&](Entity e, float halfWidth) {
+            auto add = [&](Entity e, traffic::Body b) {
                 Vector3 q = pos(e);
-                float dx = q.x - hp.x, dy = q.y - hp.y;
                 if (std::fabs(q.z - hp.z) > 4.0f) return;
-                float ahead = dx * fx + dy * fy, side = dx * rx + dy * ry;
-                if (ahead > 0.0f && ahead < 50.0f && std::fabs(side) < 12.0f) ++crowd;  // the road ahead is busy
-                if (ahead < 1.0f || ahead > reach) return;
-                if (std::fabs(side) > halfWidth + 1.2f + ahead * 0.06f) return;  // a corridor a little wider farther out
+                float dx = q.x - hp.x, dy = q.y - hp.y;
+                float x = dx * fx + dy * fy, y = dx * rx + dy * ry;
+                if (x < -3.0f || x > reach || std::fabs(y) > 25.0f) return;
                 Vector3 ve = ENTITY::GET_ENTITY_VELOCITY(e, 0);
-                float closing = vMe - (ve.x * fx + ve.y * fy);  // > 0: we close in
-                float ttc = closing > 0.3f ? ahead / closing : (ahead < 6.0f ? 2.0f : 1e9f);
-                if (ttc < bestTtc) { bestTtc = ttc; bestSide = side; bestAhead = ahead; bestE = e; }
+                Vector3 fw = ENTITY::GET_ENTITY_FORWARD_VECTOR(e);
+                traffic::Other o;
+                o.id = e;
+                o.x = x;
+                o.y = y;
+                o.vx = ve.x * fx + ve.y * fy;
+                o.vy = ve.x * rx + ve.y * ry;
+                o.hx = fw.x * fx + fw.y * fy;
+                o.hy = fw.x * rx + fw.y * ry;
+                float hn = std::sqrt(o.hx * o.hx + o.hy * o.hy);
+                if (hn > 0.1f) { o.hx /= hn; o.hy /= hn; } else { o.hx = 1; o.hy = 0; }
+                o.body = b;
+                others.push_back(o);
             };
             static int peds[512];
             int n = worldGetAllPeds(peds, 512);
@@ -428,31 +437,65 @@ static void reinsDrive(Entity horse, Mode mode) {
                 if (PED::IS_PED_GROUP_MEMBER(q, group, false)) continue;  // Arthur's own dog and gang at his side
                 if (PED::GET_MOUNT(q) || PED::IS_PED_IN_ANY_VEHICLE(q, false)) continue;  // the mount or the wagon counts
                 bool horseLike = PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(q));
-                consider(q, horseLike ? 1.0f : 0.5f);
+                add(q, horseLike ? traffic::Body{1.2f, 0.45f} : traffic::Body{0.35f, 0.35f});
             }
             static int veh[128];
             int nv = worldGetAllVehicles(veh, 128);
-            for (int i = 0; i < nv; ++i)
-                if (veh[i] != g_wagon && ENTITY::DOES_ENTITY_EXIST(veh[i])) consider(veh[i], 1.6f);
-            if (crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d on the road ahead - a gallop at most for now", crowd);
-            if (crowd >= 3) R.crowdUntil = tn + 8000;
-            if (bestE && bestTtc < ttcLimit) {
-                R.trafficUntil = tn + 1200;
-                R.trafficStep = bestTtc < ttcLimit * 0.45f ? 0 : 1;  // close: a walk, else a trot
-                if (bestTtc < 2.0f && vMe > 6.0f) R.trafficBrakeUntil = tn + 250;  // the horse's brake (RB / the stop control)
-                // swerve away from it: to the left of something on the right (side > 0) and the other way round
-                float k = std::min(1.0f, (ttcLimit - bestTtc) / ttcLimit + 0.4f);
-                R.trafficSteer = (bestSide >= 0 ? 1.0f : -1.0f) * S.trafficSwerve * k;
-                if (bestTtc < 1.2f && vMe > 6.0f) R.coastUntil = tn + 300;
-                if (R.trafficLogged != bestE) {
-                    R.trafficLogged = bestE;
-                    TG_INFO("traffic: entity %d model 0x%08X %.0f m ahead, %.1f m to the %s, %.1f s away at %.1f m/s -> %s, swerve %.0f deg",
-                            bestE, ENTITY::GET_ENTITY_MODEL(bestE), bestAhead, std::fabs(bestSide), bestSide >= 0 ? "right" : "left",
-                            bestTtc, vMe, R.trafficStep ? "trot" : "walk", R.trafficSteer);
+            for (int i = 0; i < nv; ++i) {
+                if (veh[i] == g_wagon || !ENTITY::DOES_ENTITY_EXIST(veh[i])) continue;
+                Vector3 lo, hi;
+                MISC::GET_MODEL_DIMENSIONS(ENTITY::GET_ENTITY_MODEL(veh[i]), &lo, &hi);
+                traffic::Body b{std::max(1.0f, (hi.y - lo.y) * 0.5f), std::max(0.6f, (hi.x - lo.x) * 0.5f)};
+                if (b.halfLen > 8.0f || b.halfWid > 3.0f) b = traffic::Body{3.0f, 1.3f};  // a train car or a bad read
+                add(veh[i], b);
+            }
+            traffic::Params P;
+            P.horizon = S.trafficTtc + vMe * 0.08f;  // 3 s, ~4 s flat out
+            P.maxSteerDeg = S.trafficSwerve;
+            traffic::Body me = mode == Mode::Wagon ? traffic::Body{3.0f, 1.3f} : traffic::Body{1.3f, 0.5f};
+            int gaitNow = mode == Mode::Wagon ? 2 : g_stepNow[int(mode)];
+            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P);
+            if (d.plan.crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d near our line ahead - a gallop at most for now", d.plan.crowd);
+            if (d.plan.crowd >= 3) R.crowdUntil = tn + 4000;
+            if (d.plan.any) {
+                R.trafficSeenAt = tn;
+                R.trafficTarget = -d.plan.steerDeg;  // the game's heading grows to the left
+                if (d.cap < 3) {
+                    if (tn >= R.trafficUntil) R.trafficCappedAt = tn;
+                    R.trafficCap = d.cap;
+                    R.trafficUntil = tn + 300;
+                }
+                if (d.brake) R.trafficBrakeUntil = tn + 200;
+                if (d.brake && d.plan.t < 1.0f) R.coastUntil = tn + 250;
+                if (R.trafficLogged != d.plan.id || R.trafficLoggedCap != d.cap || R.trafficLoggedBrake != d.brake) {
+                    R.trafficLogged = d.plan.id;
+                    R.trafficLoggedCap = d.cap;
+                    R.trafficLoggedBrake = d.brake;
+                    float ox = 0, oy = 0;
+                    for (const traffic::Other& o : others)
+                        if (o.id == d.plan.id) { ox = o.x; oy = o.y; }
+                    static const char* kPace[4] = {"walk", "trot", "gallop", "keep pace"};
+                    TG_INFO("traffic: entity %d model 0x%08X %.0f m ahead, %.1f m to the %s, meet in %.1f s at %.1f m/s -> %s%s, swerve %.0f deg (%.1f m %s)",
+                            d.plan.id, ENTITY::GET_ENTITY_MODEL(d.plan.id), ox, std::fabs(oy), oy >= 0 ? "right" : "left", d.plan.t, vMe,
+                            kPace[d.cap], d.brake ? " + brake" : "", d.plan.steerDeg, std::fabs(d.plan.shift),
+                            d.plan.shift >= 0 ? "right" : "left");
+                }
+            } else if (tn - R.trafficSeenAt > 400) {
+                R.trafficTarget = 0;  // passed: back onto the path
+                if (R.trafficLogged) {
+                    if (R.trafficLoggedCap < 3) TG_INFO("traffic: passed - pace back after %.1f s", (tn - R.trafficCappedAt) / 1000.0f);
+                    R.trafficLogged = 0;
+                    R.trafficLoggedCap = 3;
+                    R.trafficLoggedBrake = false;
                 }
             }
         }
-        if (tn < R.trafficUntil) R.want = R.want + R.trafficSteer;
+        // the swerve eases in and out, up to 120 degrees a second, so the horse does not jerk
+        float dt = R.trafficSteerAt ? std::min(0.1f, (tn - R.trafficSteerAt) / 1000.0f) : 0.0f;
+        R.trafficSteerAt = tn;
+        float step = 120.0f * dt, diff = R.trafficTarget - R.trafficSteer;
+        R.trafficSteer += std::max(-step, std::min(step, diff));
+        R.want = R.want + R.trafficSteer;
     }
     R.cam = CAMERA::GET_GAMEPLAY_CAM_ROT(2).z;
     // The stick steers as seen from the camera, like on foot (window 17.11, pad override: stick forward turned the horse
@@ -479,36 +522,55 @@ static void reinsDrive(Entity horse, Mode mode) {
     float vNow = ENTITY::GET_ENTITY_SPEED(horse);
     if (S.lookAhead && vNow > 3.0f && t >= R.nextProbe) {
         R.nextProbe = t + 100;
-        float hr = ENTITY::GET_ENTITY_HEADING(horse) * 0.0174533f;
+        // along the path, not the horse's nose (25.11 v3: mid-swerve or on a bend the nose points at the roadside trees)
+        float hr = pathHeading * 0.0174533f;
         float fx = -std::sin(hr), fy = std::cos(hr);
         // ~2 s of travel at speed: at 8.9 m/s a hit 15 m ahead came too late for a trot (18.11)
         float start = mode == Mode::Wagon ? 3.5f : 1.8f, len = 3.0f + vNow * (vNow > 6.0f ? 2.0f : 1.2f);
+        // only as far as the path runs straight: past a bend the ray met trees the path goes around
+        if (!R.pts.empty() && R.idx < R.pts.size()) {
+            float run = dist2d(hp, R.pts[R.idx]);
+            for (size_t i = R.idx + 1; i < R.pts.size() && run < len; ++i) {
+                float sh = headingTo(R.pts[i - 1], R.pts[i]);
+                if (std::fabs(wrap180(sh - pathHeading)) > 12.0f) break;
+                run += dist2d(R.pts[i - 1], R.pts[i]);
+            }
+            len = std::max(std::min(len, run + 4.0f), 6.0f + vNow * 0.6f);
+        }
+        // people, horses and wagons are the traffic planner's (it swerves round them); the ray keeps to trees, rocks,
+        // fences and buildings
+        int flags = S.traffic ? (1 | 16) : (1 | 2 | 4 | 16);
         // at the horse's chest, not 0.3 m: the low ray met the ground on every rise and the horse was reined in as if at
         // a wall (19.11 «как будто врезается куда-то»)
         Vector3 a(hp.x + fx * start, hp.y + fy * start, hp.z + 1.0f);
         Vector3 b(hp.x + fx * (start + len), hp.y + fy * (start + len), hp.z + 1.0f);
-        int sh = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, 1 | 2 | 4 | 16, horse, 7);
+        int sh = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a.x, a.y, a.z, b.x, b.y, b.z, flags, horse, 7);
         BOOL hit = false;
         Vector3 end, normal;
         Entity what = 0;
         SHAPETEST::GET_SHAPE_TEST_RESULT(sh, &hit, &end, &normal, &what);
         if (hit && normal.z > 0.55f) hit = false;  // ground that faces up is a slope to ride, not an obstacle
         if (hit) {
-            if (t >= R.blockedUntil)
-                TG_DEBUG("look-ahead: something %.0f m ahead at %.1f m/s (entity %d, model 0x%08X)", dist(hp, end), vNow, what,
-                         what ? ENTITY::GET_ENTITY_MODEL(what) : 0);
-            R.blockedUntil = t + 1500;
+            // 25.11 v3: by how soon we get there - more than 1.6 s off a gallop is enough for now, nearer a trot
+            float d = dist(hp, end);
+            int cap = d > vNow * 1.6f ? 2 : 1;
+            if (t >= R.blockedUntil || cap < R.blockedCap)
+                TG_INFO("look-ahead: something %.0f m ahead at %.1f m/s (entity %d, model 0x%08X) -> %s", d, vNow, what,
+                        what ? ENTITY::GET_ENTITY_MODEL(what) : 0, cap == 2 ? "gallop" : "trot");
+            if (t >= R.blockedUntil || cap < R.blockedCap) R.blockedCap = cap;
+            R.blockedUntil = t + (R.blockedCap == 2 ? 800 : 1500);
             // only something about a second away is worth letting the stick go; further off the gait just drops
-            if (vNow > 6.0f && dist(hp, end) < vNow * 1.1f && t >= R.coastUntil) R.coastUntil = t + 300;
+            if (vNow > 6.0f && d < vNow * 1.1f && t >= R.coastUntil) R.coastUntil = t + 300;
         }
     }
     bool blockedAhead = t < R.blockedUntil;
-    if (t < R.trafficUntil && step > R.trafficStep && mode != Mode::Wagon) step = R.trafficStep;
+    if (t < R.trafficUntil && step > R.trafficCap && mode != Mode::Wagon) step = R.trafficCap;
     if (t < R.crowdUntil && step > 2 && mode != Mode::Wagon) step = 2;
     if (t < R.trafficUntil && mode == Mode::Wagon) step = 0;
     // a wagon off the road goes slowly: across a bank on a bend one tipped and threw Arthur out (18.11)
     if (mode == Mode::Wagon && !g_roadLeg && !gpsline::active()) step = 0;
-    if (blockedAhead && step > (mode == Mode::Wagon ? 0 : 1)) step = mode == Mode::Wagon ? 0 : 1;
+    if (blockedAhead && mode == Mode::Wagon) step = 0;
+    if (blockedAhead && mode != Mode::Wagon && step > R.blockedCap) step = R.blockedCap;
     // careful gallop: on a bend or where the path points come thick (woods, rocks) the horse goes at a trot — a gallop
     // there threw Arthur against a tree (18.11, the path is cut for a man, narrower than a horse)
     if (step >= 2 && mode != Mode::Wagon) {

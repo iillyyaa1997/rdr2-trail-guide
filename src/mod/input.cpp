@@ -35,9 +35,19 @@ static volatile SHORT g_ovLX = 0, g_ovLY = 0;
 static volatile WORD g_ovButtons = 0;
 static std::string g_hookInfo = "not installed";
 
+static volatile LONG g_fakePad = 0;  // test: pad 0 reads as connected (a window with the operator's pad switched off)
+static DWORD g_fakePacket = 0;
+
+void setFakePad(bool on) { InterlockedExchange(&g_fakePad, on ? 1 : 0); }
+
 static DWORD WINAPI hookedGetState(DWORD index, XState* s) {
     if (!g_getState) return ERROR_DEVICE_NOT_CONNECTED;
     DWORD r = g_getState(index, s);
+    if (r != 0 && g_fakePad && index == 0 && s) {
+        std::memset(s, 0, sizeof(*s));
+        s->packet = ++g_fakePacket;
+        r = 0;
+    }
     if (r == 0 && g_ovActive && s) {
         s->pad.thumbLX = g_ovLX;
         s->pad.thumbLY = g_ovLY;

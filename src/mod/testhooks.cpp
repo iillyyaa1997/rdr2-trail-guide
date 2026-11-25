@@ -127,9 +127,29 @@ static void run(const std::vector<std::string>& a) {
             g_spawned.push_back(m);
             PED::SET_PED_ONTO_MOUNT(m, h, -1, true);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m, true);
-            TASK::TASK_GO_TO_ENTITY(m, pl, -1, 2.0f, 2.0f, 0, 0);
+            if (a.size() > 3 && a[3] == "pass") {
+                // rider <m> <side> pass: rides straight down its lane past Arthur (traffic v3 test, 25.11)
+                Vector3 to = add(add(p, scale(fwd, -150.0f)), scale(r, float(num(2, 0))));
+                TASK::TASK_GO_STRAIGHT_TO_COORD(m, to.x, to.y, to.z, float(num(4, 2.0)), -1, 0.0f, 1.0f, 0);
+            } else {
+                TASK::TASK_GO_TO_ENTITY(m, pl, -1, 2.0f, 2.0f, 0, 0);
+            }
         }
-        TG_INFO("test: rider %d on horse %d at %.0f m ahead, %.0f m to the side", m, h, num(1, 80), num(2, 0));
+        TG_INFO("test: rider %d on horse %d at %.0f m ahead, %.0f m to the side%s", m, h, num(1, 80), num(2, 0),
+                a.size() > 3 && a[3] == "pass" ? ", passing down its lane" : "");
+    } else if (cmd == "man") {
+        // man [metres] [side m]: a man standing on the road ahead (traffic v3 test, 25.11)
+        Vector3 r(fwd.y, -fwd.x, 0);
+        Vector3 at = add(add(p, scale(fwd, float(num(1, 60)))), scale(r, float(num(2, 0))));
+        float z = at.z;
+        if (groundZ(at.x, at.y, z, 2000)) at.z = z;
+        Ped m = spawnPed("A_M_M_RANCHER_01", at, 0);
+        if (m) {
+            g_spawned.push_back(m);
+            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(m, true);
+            TASK::TASK_STAND_STILL(m, -1);
+        }
+        TG_INFO("test: man %d standing %.0f m ahead, %.1f m to the side", m, num(1, 60), num(2, 0));
     } else if (cmd == "wolf" || cmd == "cougar" || cmd == "bandit") {
         const char* model = cmd == "wolf" ? "A_C_Wolf" : cmd == "cougar" ? "A_C_Cougar_01" : "G_M_M_UniBanditos_01";
         Ped s = spawnPed(model, add(p, scale(fwd, float(num(1, 25)))), 0);
@@ -196,6 +216,10 @@ static void run(const std::vector<std::string>& a) {
         TG_INFO("test: steer %s", a.size() < 2 || a[1] != "horse" ? "camera" : "horse");
     } else if (cmd == "xhook") {
         TG_INFO("test: pad hook %s", input::padHookInfo().c_str());
+    } else if (cmd == "vpad") {
+        // vpad 1|0: pad 0 reads as connected, so the autopilot's pad override drives the horse with no pad on (25.11)
+        input::setFakePad(num(1, 1) != 0);
+        TG_INFO("test: virtual pad %d", int(num(1, 1)));
     } else if (cmd == "xstick" && a.size() >= 3) {
         // xstick <lx> <ly> [seconds]: the pad override alone (no autopilot)
         input::padOverride(float(num(1, 0)), float(num(2, 1)), 0);
