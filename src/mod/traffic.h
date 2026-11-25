@@ -22,6 +22,7 @@ struct Other {
     float hx = 1, hy = 0;  // its facing, a unit vector in the path frame
     Body body;
     float wander = 0.3f;   // m/s it may veer off its course before we meet (people and animals more, horses on the road less)
+    bool crowd = true;     // counts toward a busy road (a wagon's team does not: the wagon counts)
 };
 
 // The path ahead as a polyline (x east, y north), our horse first: road users are placed along it - metres along the path
@@ -90,6 +91,7 @@ struct Params {
 // one road user we would meet: the side offsets of our line that would hit it
 struct Gap {
     int id = 0;
+    bool crowd = true;
     float t = 0;           // seconds to the closest approach
     float lo = 0, hi = 0;  // a side offset of our line (metres, + right) inside (lo, hi) comes too close
     float coreLo = 0, coreHi = 0;  // inside these the bodies touch (the kept gap left out)
@@ -110,6 +112,7 @@ inline bool gapOf(const Other& o, float v, const Body& me, const Params& P, Gap&
     if (std::fabs(mx) > me.halfLen + eAlong + margin) return false;  // it crosses well ahead of or behind us
     float c = me.halfWid + eSide + margin;
     g.id = o.id;
+    g.crowd = o.crowd;
     g.t = t;
     g.lo = my - c;
     g.hi = my + c;
@@ -127,6 +130,7 @@ struct Plan {
     float steerDeg = 0;    // heading off the path (+ right) that makes the shift in time
     bool fits = true;      // that swerve is within maxSteerDeg (else the widest swerve, and slow down)
     bool core = false;     // on our line now we would touch it, not just pass close (only then a hard slow-down)
+    bool deadAhead = false;  // and nearly head-on: its middle within half a body of ours
     int crowd = 0;         // road users near our line within the horizon
 };
 
@@ -171,7 +175,7 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
         if (gapOf(o, v, me, P, g)) gaps.push_back(g);
     }
     for (const Gap& g : gaps)
-        if (g.lo < 3.0f && g.hi > -3.0f) ++p.crowd;
+        if (g.crowd && g.lo < 3.0f && g.hi > -3.0f) ++p.crowd;
     float s = 0;
     bool room = clearShift(gaps, P.maxShift, s, prefer);
     // the ones that block our line now are what the swerve must beat in time
@@ -179,6 +183,7 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     for (const Gap& g : gaps) {
         if (0.0f > g.lo && 0.0f < g.hi && g.t < tFirst) { tFirst = g.t; p.id = g.id; }
         if (0.0f > g.coreLo && 0.0f < g.coreHi) p.core = true;
+        if (std::fabs((g.coreLo + g.coreHi) * 0.5f) < 0.6f && 0.0f > g.coreLo && 0.0f < g.coreHi) p.deadAhead = true;
     }
     if (tFirst > 1e8f) return p;  // our line is clear
     p.any = true;
@@ -238,6 +243,12 @@ inline Decision decide(const std::vector<Other>& others, float v, int gait, cons
         // for a rider passing 2.1 m off cost the pace for nothing, window 25.11), earlier one gait down at most
         if (d.plan.t < 1.0f) d.cap = 3;
         else d.cap = std::max(d.cap, std::min(gait, 3) - 1);
+        return d;
+    }
+    // within half a second neither a slower gait nor the brake changes the meeting, they only cost the pace (25.11
+    // window: a wagon passing alongside 2.1 m off pulled 8.4 m/s down to 2.4); only dead ahead the brake still softens it
+    if (d.plan.t < 0.5f && !d.plan.deadAhead) {
+        d.cap = 3;
         return d;
     }
     // the horse does not shed speed at once: down to a trot soon, or a gallop very soon, needs the brake

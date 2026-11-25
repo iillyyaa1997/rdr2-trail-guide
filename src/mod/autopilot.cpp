@@ -496,8 +496,12 @@ static void reinsDrive(Entity horse, Mode mode) {
                 if (PED::GET_MOUNT(q) || PED::IS_PED_IN_ANY_VEHICLE(q, false)) continue;  // the mount or the wagon counts
                 bool horseLike = PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(q));
                 add(q, horseLike ? traffic::Body{1.2f, 0.45f} : traffic::Body{0.35f, 0.35f});
-                if (!others.empty() && others.back().id == q)
+                if (!others.empty() && others.back().id == q) {
                     others.back().wander = horseLike ? 0.25f : ENTITY::GET_IS_ANIMAL(q) ? 0.6f : 0.4f;
+                    // a wagon's team is part of the wagon: not three road users (25.11 window: a wagon read as a crowd
+                    // and held the flat out to a gallop)
+                    if (horseLike && PED::_GET_VEHICLE_DRAFT_HORSE_IS_ATTACHED_TO(q)) others.back().crowd = false;
+                }
             }
             static int veh[128];
             int nv = worldGetAllVehicles(veh, 128);
@@ -932,9 +936,9 @@ static void logLine() {
         if (p == pl || !alive(p) || PED::IS_PED_HUMAN(p) || PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(p))) continue;
         if (PED::IS_PED_GROUP_MEMBER(p, grp, false)) { dog = dist(pos(p), me); break; }
     }
-    TG_INFO("log: %s %.1f m/s, target %.0f m, leg %.0f m, at %.1f %.1f %.1f, heading %.0f want %.0f cam %.0f, pt %zu/%zu, "
+    TG_INFO("log: %s %.1f m/s, lane %.1f -> %.1f m (ahead %.0f), target %.0f m, leg %.0f m, at %.1f %.1f %.1f, heading %.0f want %.0f cam %.0f, pt %zu/%zu, "
             "tasks %d/%d/%d, horse task %d, dog %.0f m, %s",
-            modeName(g_mode), ENTITY::GET_ENTITY_SPEED(mover), dist2d(me, g_target), dist2d(me, g_leg), me.x, me.y, me.z,
+            modeName(g_mode), ENTITY::GET_ENTITY_SPEED(mover), R.lane, R.laneTarget, R.laneAhead, dist2d(me, g_target), dist2d(me, g_leg), me.x, me.y, me.z,
             ENTITY::GET_ENTITY_HEADING(mover), R.want, R.cam, R.idx, R.pts.size(),
             TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[0], true), TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[1], true),
             TASK::GET_SCRIPT_TASK_STATUS(pl, kTasks[2], true),

@@ -184,6 +184,19 @@ int main() {
         CHECK(!d.brake);
         CHECK(d.cap == 3);
     }
+    // a wagon alongside, 0.3 s away, 2.1 m off its middle: no brake
+    {
+        auto d = decide({at(3, -2.1f, -5, 0, kWagon)}, 8.4f, 3, kGaits, kHorse, P);
+        CHECK(!d.brake);
+        CHECK(d.cap == 3);
+    }
+    // a wagon's team does not make a crowd
+    {
+        std::vector<Other> team = {at(30, -1, -5, 0, kWagon, 1), at(34, -1.5f, -5, 0, kRider, 2), at(34, -0.5f, -5, 0, kRider, 3)};
+        team[1].crowd = team[2].crowd = false;
+        auto p = plan(team, 12.0f, kHorse, P);
+        CHECK(p.crowd == 1);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }
