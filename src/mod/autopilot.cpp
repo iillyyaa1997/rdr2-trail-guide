@@ -402,28 +402,59 @@ static void reinsDrive(Entity horse, Mode mode) {
             R.nextTraffic = tn + 100;
             float vMe = ENTITY::GET_ENTITY_SPEED(horse);
             float ph = pathHeading * 0.0174533f;  // the plan's frame: the path's heading, not the swerving horse's
-            float fx = -std::sin(ph), fy = std::cos(ph), rx = fy, ry = -fx;  // forward and right
+            float fx = -std::sin(ph), fy = std::cos(ph);  // forward (no path: the frame runs straight on)
             float reach = 15.0f + vMe * 4.5f;
+            // the path ahead as the frame: road users are placed along it, so one round a bend is still on our line
+            // From the path point behind us, so our own place is measured on it too: everything is placed relative to
+            // our line, parallel to the path (25.11 window: mid-swerve, 1 m off the path, a man 1 m off it on the same
+            // side read as clear of us - Arthur was thrown)
+            static traffic::PathFrame frame;
+            size_t from = R.idx > 0 && R.idx <= R.pts.size() ? R.idx - 1 : R.pts.size();
+            frame.xs.assign(1, from < R.pts.size() ? R.pts[from].x : hp.x);
+            frame.ys.assign(1, from < R.pts.size() ? R.pts[from].y : hp.y);
+            float run = 0;
+            for (size_t i = R.idx; i < R.pts.size() && run < reach + 10.0f; ++i) {
+                float lx = frame.xs.back(), ly = frame.ys.back();
+                float seg = std::hypot(R.pts[i].x - lx, R.pts[i].y - ly);
+                if (seg < 0.5f) continue;
+                run += seg;
+                frame.xs.push_back(R.pts[i].x);
+                frame.ys.push_back(R.pts[i].y);
+            }
+            if (frame.xs.size() < 2) {  // no path: straight on along the heading
+                frame.xs.push_back(hp.x + fx * (reach + 10.0f));
+                frame.ys.push_back(hp.y + fy * (reach + 10.0f));
+            }
+            frame.build();
+            float s0 = 0, e0 = 0, t0x, t0y;  // where we are on it: metres along, metres right of the path
+            if (!frame.project(hp.x, hp.y, s0, e0, t0x, t0y)) s0 = e0 = 0;
             static std::vector<traffic::Other> others;
             others.clear();
             Ped pl = player();
             int group = PED::GET_PED_GROUP_INDEX(pl);
             auto add = [&](Entity e, traffic::Body b) {
                 Vector3 q = pos(e);
-                if (std::fabs(q.z - hp.z) > 4.0f) return;
-                float dx = q.x - hp.x, dy = q.y - hp.y;
-                float x = dx * fx + dy * fy, y = dx * rx + dy * ry;
+                float dx = q.x - hp.x, dy = q.y - hp.y, flatD = std::sqrt(dx * dx + dy * dy);
+                if (flatD > reach + 25.0f) return;
+                // another level (a bridge, a ledge) - but a road climbs: 4 m plus a fifth of the distance (25.11: a man
+                // up the road was skipped until 16 m out, the old flat 4 m)
+                if (std::fabs(q.z - hp.z) > 4.0f + 0.2f * flatD) return;
+                float x, y, tx, ty;
+                if (!frame.project(q.x, q.y, x, y, tx, ty)) return;
+                x -= s0;
+                y -= e0;
                 if (x < -3.0f || x > reach || std::fabs(y) > 25.0f) return;
+                float nx = ty, ny = -tx;  // the path's right there
                 Vector3 ve = ENTITY::GET_ENTITY_VELOCITY(e, 0);
                 Vector3 fw = ENTITY::GET_ENTITY_FORWARD_VECTOR(e);
                 traffic::Other o;
                 o.id = e;
                 o.x = x;
                 o.y = y;
-                o.vx = ve.x * fx + ve.y * fy;
-                o.vy = ve.x * rx + ve.y * ry;
-                o.hx = fw.x * fx + fw.y * fy;
-                o.hy = fw.x * rx + fw.y * ry;
+                o.vx = ve.x * tx + ve.y * ty;
+                o.vy = ve.x * nx + ve.y * ny;
+                o.hx = fw.x * tx + fw.y * ty;
+                o.hy = fw.x * nx + fw.y * ny;
                 float hn = std::sqrt(o.hx * o.hx + o.hy * o.hy);
                 if (hn > 0.1f) { o.hx /= hn; o.hy /= hn; } else { o.hx = 1; o.hy = 0; }
                 o.body = b;
@@ -438,6 +469,8 @@ static void reinsDrive(Entity horse, Mode mode) {
                 if (PED::GET_MOUNT(q) || PED::IS_PED_IN_ANY_VEHICLE(q, false)) continue;  // the mount or the wagon counts
                 bool horseLike = PED::_IS_THIS_MODEL_A_HORSE(ENTITY::GET_ENTITY_MODEL(q));
                 add(q, horseLike ? traffic::Body{1.2f, 0.45f} : traffic::Body{0.35f, 0.35f});
+                if (!others.empty() && others.back().id == q)
+                    others.back().wander = horseLike ? 0.25f : ENTITY::GET_IS_ANIMAL(q) ? 0.6f : 0.4f;
             }
             static int veh[128];
             int nv = worldGetAllVehicles(veh, 128);
@@ -448,13 +481,15 @@ static void reinsDrive(Entity horse, Mode mode) {
                 traffic::Body b{std::max(1.0f, (hi.y - lo.y) * 0.5f), std::max(0.6f, (hi.x - lo.x) * 0.5f)};
                 if (b.halfLen > 8.0f || b.halfWid > 3.0f) b = traffic::Body{3.0f, 1.3f};  // a train car or a bad read
                 add(veh[i], b);
+                if (!others.empty() && others.back().id == veh[i]) others.back().wander = 0.15f;
             }
             traffic::Params P;
             P.horizon = S.trafficTtc + vMe * 0.08f;  // 3 s, ~4 s flat out
             P.maxSteerDeg = S.trafficSwerve;
             traffic::Body me = mode == Mode::Wagon ? traffic::Body{3.0f, 1.3f} : traffic::Body{1.3f, 0.5f};
             int gaitNow = mode == Mode::Wagon ? 2 : g_stepNow[int(mode)];
-            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P);
+            int prefer = R.trafficTarget < -0.5f ? 1 : R.trafficTarget > 0.5f ? -1 : 0;  // the side being taken (heading + = left)
+            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer);
             if (d.plan.crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d near our line ahead - a gallop at most for now", d.plan.crowd);
             if (d.plan.crowd >= 3) R.crowdUntil = tn + 4000;
             if (d.plan.any) {

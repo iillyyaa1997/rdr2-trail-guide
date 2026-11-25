@@ -133,6 +133,44 @@ int main() {
         auto p = plan({at(20, 0.5f, 0, 0, kMan, 1), at(30, -1.0f, 0, 0, kMan, 2), at(35, 1.5f, 0, 0, kMan, 3)}, 9.0f, kHorse, P);
         CHECK(p.crowd == 3);
     }
+    // the path frame: a road going north 30 m, then bending east; a wagon on the road 20 m past the bend
+    {
+        PathFrame f;
+        f.xs = {0, 0, 10, 30};
+        f.ys = {0, 30, 40, 42};
+        f.build();
+        float s, d, tx, ty;
+        CHECK(f.project(28.0f, 42.5f, s, d, tx, ty));  // on the road past the bend, a little to its left
+        CHECK(s > 58.0f && s < 66.0f);  // 30 + 14.1 + 18
+        CHECK(d < 0.0f && d > -1.5f);
+        CHECK(tx > 0.9f);
+        CHECK(f.project(3.0f, 10.0f, s, d, tx, ty));  // 3 m east of the first straight: to the right
+        CHECK(std::fabs(s - 10.0f) < 0.01f && std::fabs(d - 3.0f) < 0.01f);
+        CHECK(f.project(0.5f, -5.0f, s, d, tx, ty));  // behind us
+        CHECK(s < 0.0f);
+        CHECK(f.project(30.0f, 60.0f, s, d, tx, ty));  // past the end, beside the last piece's extension
+        CHECK(s > 40.0f);
+    }
+    // two walkers side by side across our line: the side once taken is kept
+    {
+        std::vector<Other> two = {at(20, 0.4f, 0, 0, kMan, 1), at(20, -0.6f, 0, 0, kMan, 2)};
+        auto free = plan(two, 9.0f, kHorse, P);
+        auto keepLeft = plan(two, 9.0f, kHorse, P, -1);
+        auto keepRight = plan(two, 9.0f, kHorse, P, +1);
+        CHECK(free.any);
+        CHECK(keepLeft.shift < 0);
+        CHECK(keepRight.shift > 0);
+    }
+    // a walker's margin grows with the time to meet
+    {
+        Gap g1, g2;
+        Other o = at(40, 0, 0, 0, kMan);
+        o.wander = 0.4f;
+        CHECK(gapOf(o, 13.0f, kHorse, P, g1));
+        o.x = 13;
+        CHECK(gapOf(o, 13.0f, kHorse, P, g2));
+        CHECK((g1.hi - g1.lo) > (g2.hi - g2.lo) + 0.5f);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }

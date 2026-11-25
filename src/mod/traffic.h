@@ -21,6 +21,47 @@ struct Other {
     float vx = 0, vy = 0;  // its own velocity, in the path frame
     float hx = 1, hy = 0;  // its facing, a unit vector in the path frame
     Body body;
+    float wander = 0.3f;   // m/s it may veer off its course before we meet (people and animals more, horses on the road less)
+};
+
+// The path ahead as a polyline (x east, y north), our horse first: road users are placed along it - metres along the path
+// and metres off it - so one on the road past a bend is still "ahead on our line" (25.11 window: a wagon round a bend
+// showed up only 19 m out in the straight frame)
+struct PathFrame {
+    std::vector<float> xs, ys;
+    std::vector<float> cum;  // metres along the path at each point
+
+    void build() {
+        cum.assign(xs.size(), 0.0f);
+        for (size_t i = 1; i < xs.size(); ++i) cum[i] = cum[i - 1] + std::hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
+    }
+    // where (px, py) sits: s metres along, d metres to the right of the path, (tx, ty) the path's direction there
+    bool project(float px, float py, float& s, float& d, float& tx, float& ty) const {
+        if (xs.size() < 2) return false;
+        float best = 1e9f;
+        bool found = false;
+        size_t last = xs.size() - 2;
+        for (size_t i = 0; i <= last; ++i) {
+            float ax = xs[i], ay = ys[i], sx = xs[i + 1] - ax, sy = ys[i + 1] - ay;
+            float L = std::hypot(sx, sy);
+            if (L < 0.01f) continue;
+            float ux = sx / L, uy = sy / L;
+            float t = (px - ax) * ux + (py - ay) * uy;  // metres along this piece
+            if (i > 0 && t < 0) t = 0;                  // the first piece reaches back behind us, the last one on past its end
+            if (i < last && t > L) t = L;
+            float cx = ax + ux * t, cy = ay + uy * t;
+            float dist = std::hypot(px - cx, py - cy);
+            if (dist < best) {
+                best = dist;
+                found = true;
+                s = cum[i] + t;
+                d = (px - ax) * uy - (py - ay) * ux;  // right of the direction (ux, uy) is (uy, -ux)
+                tx = ux;
+                ty = uy;
+            }
+        }
+        return found;
+    }
 };
 
 struct Params {
@@ -47,7 +88,9 @@ inline bool gapOf(const Other& o, float v, const Body& me, const Params& P, Gap&
     float mx = o.x + wx * t, my = o.y + wy * t;
     float ax = std::fabs(o.hx), ay = std::fabs(o.hy);
     float eAlong = o.body.halfLen * ax + o.body.halfWid * ay, eSide = o.body.halfLen * ay + o.body.halfWid * ax;
-    float margin = P.margin0 + P.marginPerMs * v;
+    // the gap kept grows with our speed and with the time to meet (25.11 window: a man 21 m out drifted onto our line
+    // after a 0.2 m swerve had looked enough)
+    float margin = P.margin0 + P.marginPerMs * v + o.wander * t;
     if (std::fabs(mx) > me.halfLen + eAlong + margin) return false;  // it crosses well ahead of or behind us
     float c = me.halfWid + eSide + margin;
     g.id = o.id;
@@ -67,8 +110,10 @@ struct Plan {
     int crowd = 0;         // road users near our line within the horizon
 };
 
-// the smallest sideways shift of our line that is outside every gap (ties: to the right); false: none within maxShift
-inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out) {
+// the smallest sideways shift of our line that is outside every gap (ties: to the right; `prefer` +1/-1 keeps the side
+// already taken unless the other one is a metre shorter - two walkers side by side flipped the swerve every 0.1 s,
+// 25.11); false: none within maxShift
+inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out, int prefer = 0) {
     auto blocked = [&](float s) {
         for (const Gap& g : gaps)
             if (s > g.lo && s < g.hi) return true;
@@ -86,12 +131,19 @@ inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out)
             }
         }
     }
+    if (found && prefer != 0 && (best > 0) != (prefer > 0)) {
+        for (const Gap& g : gaps) {
+            float s = prefer > 0 ? g.hi + 0.01f : g.lo - 0.01f;
+            if (std::fabs(s) > maxShift || blocked(s) || (s > 0) != (prefer > 0)) continue;
+            if (std::fabs(s) <= std::fabs(best) + 1.0f) { best = s; break; }
+        }
+    }
     out = best;
     return found;
 }
 
 // the plan at speed v: which way and how far to swerve, and whether a swerve is enough
-inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P) {
+inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P, int prefer = 0) {
     Plan p;
     std::vector<Gap> gaps;
     for (const Other& o : others) {
@@ -101,7 +153,7 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     for (const Gap& g : gaps)
         if (g.lo < 3.0f && g.hi > -3.0f) ++p.crowd;
     float s = 0;
-    bool room = clearShift(gaps, P.maxShift, s);
+    bool room = clearShift(gaps, P.maxShift, s, prefer);
     // the ones that block our line now are what the swerve must beat in time
     float tFirst = 1e9f;
     for (const Gap& g : gaps)
@@ -145,13 +197,13 @@ struct Decision {
 };
 
 inline Decision decide(const std::vector<Other>& others, float v, int gait, const float gaitV[4], const Body& me,
-                       const Params& P) {
+                       const Params& P, int prefer = 0) {
     Decision d;
-    d.plan = plan(others, v, me, P);
+    d.plan = plan(others, v, me, P, prefer);
     if (!d.plan.any || d.plan.fits) return d;
     for (int g = std::min(gait, 3) - 1; g >= 1; --g) {
         if (gaitV[g] >= v) continue;
-        Plan q = plan(others, gaitV[g], me, P);
+        Plan q = plan(others, gaitV[g], me, P, prefer);
         if (!q.any || q.fits) {
             d.cap = g;
             d.plan.steerDeg = q.any ? q.steerDeg : d.plan.steerDeg;
