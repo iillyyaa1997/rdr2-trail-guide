@@ -5,14 +5,18 @@
   and 450 ms (fast mashing included, the press shortened to half the period) for 4 s each and keeps the fastest for the ride (FlatOutSpurMs=0, the default; a number fixes it). In play
   (25.11) the search picked every 170 ms: 12.5 m/s, up to 12.9 (every 450 ms 11.85; single taps every 0.9 s 10.0).
 - Traffic: riders, wagons, walkers and animals on the way. Every 0.1 s the autopilot works out where each one will be
-  when the horse meets it — from both speeds, measured along the path, so one round a bend counts too — and swerves
-  round with room to spare while keeping its pace. It slows only as far as a swerve still needs (flat out to a gallop,
-  then a trot) and brakes (the horse's stop, RB on a pad) only when no pace leaves room; against an oncoming rider a
+  when the horse meets it — from both speeds, placed along the path (the GPS line ahead), so one round a bend or up a
+  climbing road counts too — and picks a lane beside the path that passes everything with room to spare. The horse
+  moves over early and smoothly, keeps that lane (and that side) until the other is passed, then comes back; it keeps
+  its pace whenever the lane can be reached in time. It slows only as far as a swerve still needs (flat out to a gallop,
+  then a trot); the brake (the horse's stop, RB on a pad) only when the bodies would actually touch and there is still
+  time for it to matter — not for someone passing close, not in the last half second. Against an oncoming rider a
   slower horse sidesteps slower, so it swerves first. The gap kept grows with speed and with how unpredictable the
-  other is (people and animals more than riders on the road); the swerve eases in and out and keeps to the side it
-  took. Three or more near its line keep it to a gallop for a few seconds (Traffic, TrafficSeconds, TrafficSwerve).
-  Flat out ran into a rider twice in play (25.11); the first version dropped to a trot or a walk for anyone in a wide
-  corridor ahead, which cost the whole flat out for a man standing by the road.
+  other is (people and animals more than riders and wagons); a wagon's team counts as part of the wagon; three or more
+  near the path keep it to a gallop for a few seconds; at most 3.5 m off the path. Flat out ran into a rider twice in
+  play (25.11); the first version dropped to a trot or a walk with the brake for anyone in a wide corridor ahead,
+  which cost the whole flat out for a man standing by the road. In the test window two oncoming riders on the middle
+  of the road were passed at 12–13 m/s without slowing; a busy stretch (two riders, then a wagon) at 6–11 m/s.
 - The look-ahead ray runs along the path (not the horse's nose) and only as far as the path runs straight, sees trees,
   rocks, fences and buildings (people, horses and wagons are the traffic's), and drops to a gallop for something
   more than 1.6 s off, a trot only nearer.
