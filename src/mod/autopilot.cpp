@@ -468,8 +468,7 @@ static void reinsDrive(Entity horse, Mode mode) {
                 if (std::fabs(q.z - hp.z) > 4.0f + 0.2f * flatD) return;
                 float x, y, tx, ty;
                 if (!frame.project(q.x, q.y, x, y, tx, ty)) return;
-                x -= s0;
-                y -= e0;
+                x -= s0;  // metres ahead of us along the path; y stays metres off the path (the plan's lanes)
                 if (x < -3.0f || x > reach || std::fabs(y) > 25.0f) return;
                 float nx = ty, ny = -tx;  // the path's right there
                 Vector3 ve = ENTITY::GET_ENTITY_VELOCITY(e, 0);
@@ -519,8 +518,8 @@ static void reinsDrive(Entity horse, Mode mode) {
             P.maxSteerDeg = S.trafficSwerve;
             traffic::Body me = mode == Mode::Wagon ? traffic::Body{3.0f, 1.3f} : traffic::Body{1.3f, 0.5f};
             int gaitNow = mode == Mode::Wagon ? 2 : g_stepNow[int(mode)];
-            int prefer = R.laneTarget > e0 + 0.3f ? 1 : R.laneTarget < e0 - 0.3f ? -1 : 0;  // the side being taken
-            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer);
+            int prefer = R.laneTarget > 0.3f ? 1 : R.laneTarget < -0.3f ? -1 : 0;  // the side being taken
+            traffic::Decision d = traffic::decide(others, vMe, gaitNow, S.gait, me, P, prefer, e0);
             if (vMe < 2.0f) d = traffic::Decision{};  // barely moving: the others walk round us (a dog at a standstill read as a threat)
             if (d.plan.crowd >= 3 && tn >= R.crowdUntil) TG_INFO("traffic: %d near our line ahead - a gallop at most for now", d.plan.crowd);
             if (d.plan.crowd >= 3) R.crowdUntil = tn + 4000;
@@ -529,7 +528,7 @@ static void reinsDrive(Entity horse, Mode mode) {
                 // a lane beside the path: the shift from where we are now, held until it is passed; the aim point
                 // that close ahead that the swerve's angle comes out as the plan's (25.11 window: a swerve added to the
                 // heading was undone by the aim point pulling back onto the path - two riders met us 0.4 m off)
-                float want = std::max(-P.maxShift, std::min(P.maxShift, e0 + d.plan.shift));
+                float want = d.plan.lane;
                 if (std::fabs(want - R.laneTarget) > 0.2f || R.laneSeenAt == 0) R.laneTarget = want;
                 float tanA = std::tan(std::max(1.0f, std::fabs(d.plan.steerDeg)) * 0.0174533f);
                 R.laneAhead = std::max(4.0f, std::min(std::max(6.0f, vMe * 0.8f), std::fabs(d.plan.shift) / tanA));

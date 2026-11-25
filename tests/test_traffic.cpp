@@ -197,6 +197,18 @@ int main() {
         auto p = plan(team, 12.0f, kHorse, P);
         CHECK(p.crowd == 1);
     }
+    // already in a clear lane 2.5 m right of the path, a rider coming down the path: hold the lane (not back to 0)
+    {
+        auto p = plan({at(40, 0.0f, -6, 0, kRider)}, 12.0f, kHorse, P, +1, 2.5f);
+        CHECK(p.any);
+        CHECK(std::fabs(p.lane - 2.5f) < 0.6f);
+        CHECK(p.fits);
+    }
+    // the rider has passed: back onto the path
+    {
+        auto p = plan({at(-5, 0.0f, -6, 0, kRider)}, 12.0f, kHorse, P, +1, 2.5f);
+        CHECK(!p.any);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }

@@ -84,7 +84,7 @@ struct Params {
     float horizon = 4.0f;       // seconds ahead that count
     float lag = 0.5f;           // seconds before a swerve starts to tell (the horse turns)
     float maxSteerDeg = 30.0f;  // the widest swerve off the path's heading
-    float maxShift = 6.0f;      // metres off the line we may go to pass (about a road's width)
+    float maxShift = 3.5f;      // metres off the path we may go to pass (25.11: 4.2 m off took the horse into the roadside fence)
     float margin0 = 0.5f, marginPerMs = 0.04f;  // the gap kept: 0.5 m plus 0.04 m per m/s of our speed
 };
 
@@ -123,15 +123,16 @@ inline bool gapOf(const Other& o, float v, const Body& me, const Params& P, Gap&
 }
 
 struct Plan {
-    bool any = false;      // something on our line within the horizon
+    bool any = false;      // something on the path or on our line within the horizon: keep to `lane`
     int id = 0;            // the most urgent of them (the log)
     float t = 0;           // seconds to meet it
-    float shift = 0;       // metres to move sideways (+ right) to pass everything clear
+    float lane = 0;        // the lane to keep, metres right of the path, that passes everything clear
+    float shift = 0;       // metres from our line now to that lane (+ right)
     float steerDeg = 0;    // heading off the path (+ right) that makes the shift in time
     bool fits = true;      // that swerve is within maxSteerDeg (else the widest swerve, and slow down)
     bool core = false;     // on our line now we would touch it, not just pass close (only then a hard slow-down)
     bool deadAhead = false;  // and nearly head-on: its middle within half a body of ours
-    int crowd = 0;         // road users near our line within the horizon
+    int crowd = 0;         // road users near the path within the horizon
 };
 
 // the smallest sideways shift of our line that is outside every gap (ties: to the right; `prefer` +1/-1 keeps the side
@@ -166,43 +167,67 @@ inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out,
     return found;
 }
 
-// the plan at speed v: which way and how far to swerve, and whether a swerve is enough
-inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P, int prefer = 0) {
+// The plan in lanes beside the path (25.11 window: planned from our own line, the swerve was forgotten the moment it
+// had worked - the lane snapped back and forth). `others` are placed relative to the path; `base` is our own offset
+// from it. The lane holds while anything sits on the path ahead, and the horse goes back once it is passed.
+inline Plan plan(const std::vector<Other>& others, float v, const Body& me, const Params& P, int prefer = 0, float base = 0) {
     Plan p;
     std::vector<Gap> gaps;
     for (const Other& o : others) {
+        Other q = o;
+        q.y -= base;  // the meeting is worked out from where we ride now
         Gap g;
-        if (gapOf(o, v, me, P, g)) gaps.push_back(g);
+        if (!gapOf(q, v, me, P, g)) continue;
+        g.lo += base;  // back to the path's terms
+        g.hi += base;
+        g.coreLo += base;
+        g.coreHi += base;
+        gaps.push_back(g);
     }
     for (const Gap& g : gaps)
         if (g.crowd && g.lo < 3.0f && g.hi > -3.0f) ++p.crowd;
-    float s = 0;
-    bool room = clearShift(gaps, P.maxShift, s, prefer);
-    // the ones that block our line now are what the swerve must beat in time
-    float tFirst = 1e9f;
+    float L = 0;
+    bool room = clearShift(gaps, P.maxShift, L, prefer);
+    auto inside = [](float x, float lo, float hi) { return x > lo && x < hi; };
+    // what blocks our line now must be beaten in time; what only blocks the path keeps the lane we are in
+    float tFirst = 1e9f, tPath = 1e9f;
+    int idPath = 0;
     for (const Gap& g : gaps) {
-        if (0.0f > g.lo && 0.0f < g.hi && g.t < tFirst) { tFirst = g.t; p.id = g.id; }
-        if (0.0f > g.coreLo && 0.0f < g.coreHi) p.core = true;
-        if (std::fabs((g.coreLo + g.coreHi) * 0.5f) < 0.6f && 0.0f > g.coreLo && 0.0f < g.coreHi) p.deadAhead = true;
+        if (inside(base, g.lo, g.hi) && g.t < tFirst) { tFirst = g.t; p.id = g.id; }
+        if (inside(0.0f, g.lo, g.hi) && g.t < tPath) { tPath = g.t; idPath = g.id; }
+        if (inside(base, g.coreLo, g.coreHi)) {
+            p.core = true;
+            if (std::fabs((g.coreLo + g.coreHi) * 0.5f - base) < 0.6f) p.deadAhead = true;
+        }
     }
-    if (tFirst > 1e8f) return p;  // our line is clear
+    if (tFirst > 1e8f && tPath > 1e8f) return p;  // the path and our line are clear: back onto the path
     p.any = true;
+    if (tFirst > 1e8f) {
+        // our line is clear already, the path is not: hold this lane until it is passed
+        p.id = idPath;
+        p.t = tPath;
+        p.lane = room ? (std::fabs(L - base) < 0.5f || (L > 0) == (base > 0) ? base : L) : base;
+        p.shift = p.lane - base;
+        return p;
+    }
     p.t = tFirst;
     if (!room) {
-        // no clear line within reach: the widest swerve toward the nearer edge of the first one, and slow down
+        // no clear lane within reach: the widest swerve toward the nearer edge of the first one, and slow down
         for (const Gap& g : gaps)
-            if (g.id == p.id) s = (g.hi < -g.lo) ? g.hi : g.lo;
-        p.shift = s;
-        p.steerDeg = s >= 0 ? P.maxSteerDeg : -P.maxSteerDeg;
+            if (g.id == p.id) L = (g.hi - base < base - g.lo) ? g.hi : g.lo;
+        p.lane = std::max(-P.maxShift, std::min(P.maxShift, L));
+        p.shift = p.lane - base;
+        p.steerDeg = p.shift >= 0 ? P.maxSteerDeg : -P.maxSteerDeg;
         p.fits = false;
         return p;
     }
-    p.shift = s;
+    p.lane = L;
+    p.shift = L - base;
     // each gap that blocks our line now: the sideways speed that leaves it in time
     float need = 0;  // sin of the swerve angle
     for (const Gap& g : gaps) {
-        if (!(0.0f > g.lo && 0.0f < g.hi)) continue;
-        float d = s > 0 ? g.hi : -g.lo;  // metres to its edge on our side of the swerve
+        if (!inside(base, g.lo, g.hi)) continue;
+        float d = p.shift > 0 ? g.hi - base : base - g.lo;  // metres to its edge on our side of the swerve
         float time = g.t - P.lag;
         float k = time > 0.05f && v > 0.5f ? d / (v * time) : 9.0f;
         need = std::max(need, k);
@@ -210,7 +235,7 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     float maxSin = std::sin(P.maxSteerDeg * 0.0174533f);
     p.fits = need <= maxSin;
     float ang = std::asin(std::min(need * 1.15f, maxSin)) * 57.2957795f;  // a little more than just enough
-    p.steerDeg = s >= 0 ? ang : -ang;
+    p.steerDeg = p.shift >= 0 ? ang : -ang;
     return p;
 }
 
@@ -224,13 +249,13 @@ struct Decision {
 };
 
 inline Decision decide(const std::vector<Other>& others, float v, int gait, const float gaitV[4], const Body& me,
-                       const Params& P, int prefer = 0) {
+                       const Params& P, int prefer = 0, float base = 0) {
     Decision d;
-    d.plan = plan(others, v, me, P, prefer);
+    d.plan = plan(others, v, me, P, prefer, base);
     if (!d.plan.any || d.plan.fits) return d;
     for (int g = std::min(gait, 3) - 1; g >= 1; --g) {
         if (gaitV[g] >= v) continue;
-        Plan q = plan(others, gaitV[g], me, P, prefer);
+        Plan q = plan(others, gaitV[g], me, P, prefer, base);
         if (!q.any || q.fits) {
             d.cap = g;
             d.plan.steerDeg = q.any ? q.steerDeg : d.plan.steerDeg;
