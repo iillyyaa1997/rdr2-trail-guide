@@ -135,33 +135,29 @@ struct Plan {
     int crowd = 0;         // road users near the path within the horizon
 };
 
-// the smallest sideways shift of our line that is outside every gap (ties: to the right; `prefer` +1/-1 keeps the side
-// already taken unless the other one is 2.5 m shorter - walkers spread over the road flipped the swerve left and right,
-// 25.11); false: none within maxShift
-inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out, int prefer = 0) {
+// The lane to take: outside every gap, within maxShift of the path, the cheapest to get to from `base` (our offset now),
+// and the side being kept (`prefer` +1/-1) costs 4 m less than switching (25.11 window: a group of walkers spread over
+// the road flipped the lane left and right every few tenths of a second, and the crossing over itself brought the brake);
+// a little cost for distance from the path keeps us near the road's middle. false: no clear lane within reach.
+inline bool clearShift(const std::vector<Gap>& gaps, float maxShift, float& out, int prefer = 0, float base = 0.0f) {
     auto blocked = [&](float s) {
         for (const Gap& g : gaps)
             if (s > g.lo && s < g.hi) return true;
         return false;
     };
-    if (!blocked(0.0f)) { out = 0.0f; return true; }
-    bool found = false;
-    float best = 0.0f;
+    std::vector<float> cand = {0.0f};
     for (const Gap& g : gaps) {
-        for (float s : {g.hi + 0.01f, g.lo - 0.01f}) {
-            if (std::fabs(s) > maxShift || blocked(s)) continue;
-            if (!found || std::fabs(s) < std::fabs(best) - 0.05f || (std::fabs(std::fabs(s) - std::fabs(best)) <= 0.05f && s > best)) {
-                best = s;
-                found = true;
-            }
-        }
+        cand.push_back(g.hi + 0.01f);
+        cand.push_back(g.lo - 0.01f);
     }
-    if (found && prefer != 0 && (best > 0) != (prefer > 0)) {
-        for (const Gap& g : gaps) {
-            float s = prefer > 0 ? g.hi + 0.01f : g.lo - 0.01f;
-            if (std::fabs(s) > maxShift || blocked(s) || (s > 0) != (prefer > 0)) continue;
-            if (std::fabs(s) <= std::fabs(best) + 2.5f) { best = s; break; }
-        }
+    bool found = false;
+    float best = 0, bestCost = 1e9f;
+    for (float s : cand) {
+        if (std::fabs(s) > maxShift || blocked(s)) continue;
+        float cost = std::fabs(s - base) + 0.3f * std::fabs(s);
+        if (prefer != 0 && std::fabs(s) > 0.3f && (s > 0) != (prefer > 0)) cost += 4.0f;
+        if (prefer == 0 && std::fabs(s) > 0.3f && s < 0) cost += 0.05f;  // ties: to the right
+        if (cost < bestCost) { bestCost = cost; best = s; found = true; }
     }
     out = best;
     return found;
@@ -188,7 +184,7 @@ inline Plan plan(const std::vector<Other>& others, float v, const Body& me, cons
     for (const Gap& g : gaps)
         if (g.crowd && g.lo < 3.0f && g.hi > -3.0f) ++p.crowd;
     float L = 0;
-    bool room = clearShift(gaps, P.maxShift, L, prefer);
+    bool room = clearShift(gaps, P.maxShift, L, prefer, base);
     auto inside = [](float x, float lo, float hi) { return x > lo && x < hi; };
     // what blocks our line now must be beaten in time; what only blocks the path keeps the lane we are in
     float tFirst = 1e9f, tPath = 1e9f;

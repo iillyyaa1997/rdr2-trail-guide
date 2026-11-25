@@ -215,6 +215,13 @@ int main() {
         CHECK(p.any);
         CHECK(std::fabs(p.lane + 2.7f) < 0.01f);
     }
+    // a group of walkers over the middle, the left lane being kept: it stays left though we are still right of them
+    {
+        std::vector<Other> grp = {at(40, -0.3f, 1, 0, kMan, 1), at(42, 0.2f, 1, 0, kMan, 2), at(45, 1.3f, 1, 0, kMan, 3)};
+        auto p = plan(grp, 12.0f, kHorse, P, -1, 1.7f, -2.8f);
+        CHECK(p.any);
+        CHECK(p.lane < 0);
+    }
     std::printf(fails ? "%d FAILED\n" : "all traffic tests passed\n", fails);
     return fails ? 1 : 0;
 }
