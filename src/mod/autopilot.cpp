@@ -336,6 +336,20 @@ static void reinsReset() {
     }
 }
 
+// The GPS line can run under a bridge. At Caliga Hall the same XY led to the water at the GPS
+// height and to the deck at the height of the nearest road node.
+static bool overWater(const Vector3& p, float* deckZ = nullptr) {
+    float water = 0;
+    if (!WATER::TEST_VERTICAL_PROBE_AGAINST_ALL_WATER(p.x, p.y, p.z + 10.0f, 0, &water)) return false;
+    float z = p.z;
+    Vector3 road;
+    if (PATH::GET_CLOSEST_VEHICLE_NODE(p.x, p.y, p.z, &road, 1, 3.0f, 0.0f) && dist2d(road, p) < 6.0f)
+        z = std::max(z, road.z);
+    if (z <= water + 0.5f) return false;
+    if (deckZ) *deckZ = z;
+    return true;
+}
+
 static void reinsPath(Entity horse, const Vector3& from) {
     int t = now();
     if (R.request) {
@@ -370,7 +384,9 @@ static void reinsPath(Entity horse, const Vector3& from) {
         // the path for the horse's own body first (a man's path squeezes between trees where a galloping horse throws
         // Arthur, 18.11); after two misses one for Arthur on foot
         Entity who = (R.fails < 2 && ENTITY::IS_ENTITY_A_PED(horse)) ? horse : PLAYER::PLAYER_PED_ID();
-        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, g_leg.x, g_leg.y, g_leg.z, 0);
+        float z = g_leg.z;
+        if (g_mode == Mode::Horse && gpsline::active() && t >= g_detourUntil) overWater(g_leg, &z);
+        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, g_leg.x, g_leg.y, z, 0);
         if (id <= 0) {  // the game's request slots are busy: try again shortly
             R.nextRequest = t + 1000;
         } else {
@@ -380,11 +396,6 @@ static void reinsPath(Entity horse, const Vector3& from) {
         }
         if (R.pts.empty()) R.pts = {g_leg};  // head for the leg until the path comes
     }
-}
-
-static bool overWater(const Vector3& p) {
-    float water = 0;
-    return WATER::TEST_VERTICAL_PROBE_AGAINST_ALL_WATER(p.x, p.y, p.z + 10.0f, 0, &water) && p.z > water + 0.5f;
 }
 
 // Even a short ride can cross a bridge. Check the road between GPS points as well as the points themselves.
