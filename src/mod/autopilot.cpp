@@ -1164,6 +1164,7 @@ void tick() {
             // A small map edit can move a walking destination outside its arrival radius.
             g_finishingWalk = false;
             g_target = withGround(w, pos(pl).z);
+            if (g_mode == Mode::Foot) g_legScale = 1.0f;
             gpsline::stop();
             g_nextLineTry = 0;
             g_leg = nextLeg(pos(pl));
@@ -1212,7 +1213,17 @@ void tick() {
                     TASK::GET_PED_DESIRED_MOVE_BLEND_RATIO(pl), PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()),
                     ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(pl), TASK::GET_SCRIPT_TASK_STATUS(pl, hash(
                     S.method[m] == 1 ? "SCRIPT_TASK_GO_TO_COORD_ANY_MEANS" : "SCRIPT_TASK_FOLLOW_NAV_MESH_TO_COORD"), true));
-            g_leg = footDestination(g_leg, me, true);
+            // If the route is missing or still being drawn, a long leg can land somewhere unreachable.
+            // Replan closer to Arthur instead of asking for the same point on every retry.
+            if (dist2d(g_leg, g_target) > 1.0f && g_legScale > 0.3f) {
+                g_legScale *= 0.5f;
+                g_leg = nextLeg(me);
+                g_legStart = g_best = dist2d(me, g_leg);
+                g_stuckPos = me;
+                TG_DEBUG("shorter walking leg %.1f %.1f (%.0f m from Arthur)", g_leg.x, g_leg.y, g_legStart);
+            } else {
+                g_leg = footDestination(g_leg, me, true);
+            }
         }
         if (S.method[m] == 5 && g_mode != Mode::Foot) {
             // back away 1.5 s, then a detour 40 m off: 90° right, 90° left, 150° right, 150° left
