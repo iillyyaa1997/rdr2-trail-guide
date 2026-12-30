@@ -435,7 +435,10 @@ static void reinsDrive(Entity horse, Mode mode) {
     bool nearLeg = gpsline::active() && dist2d(hp, g_leg) < 25.0f;
     if (mode == Mode::Horse && t >= R.nextBridgeCheck) {
         R.nextBridgeCheck = t + 100;
-        R.enteringBridge = nearLeg && enteringBridge(hp);
+        bool entering = nearLeg && enteringBridge(hp);
+        // A turn back onto the road can leave the previous path aiming away from the bridge for a full repath interval.
+        if (entering && !R.enteringBridge) R.nextRequest = t;
+        R.enteringBridge = entering;
     }
     // on the GPS line (a road): straight at the next line point; off it (the start in a town, 18.11 Strawberry: the horse
     // stood against a fence 18 m from the road) or after a miss, a navmesh path to that point
@@ -699,6 +702,7 @@ static void reinsDrive(Entity horse, Mode mode) {
         }
     }
     bool blockedAhead = t < R.blockedUntil;
+    if (R.enteringBridge && step > 1) step = 1;
     if (t < R.trafficUntil && step > R.trafficCap && mode != Mode::Wagon) step = R.trafficCap;
     if (t < R.crowdUntil && step > 2 && mode != Mode::Wagon) step = 2;
     if (t < R.trafficUntil && mode == Mode::Wagon) step = 0;
