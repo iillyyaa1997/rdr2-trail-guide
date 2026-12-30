@@ -264,17 +264,13 @@ void poll() {
     // the map) the D-pad moves through the list and two presses down started the autopilot (19.11); a press made in a
     // menu does not pair with one made after it either
     Ped pl = PLAYER::PLAYER_PED_ID();
-    bool uiapp = UIAPPS::IS_ANY_UIAPP_ACTIVE();
-    // not checked in game yet: if some UI app counts as active in plain free roam (Arthur moving under control), that
-    // check would block the buttons for good - it is dropped for the session the first time that is seen
-    static bool uiappTrusted = true;
-    if (uiapp && uiappTrusted && PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()) &&
-        ENTITY::GET_ENTITY_SPEED(PED::IS_PED_ON_MOUNT(pl) ? PED::GET_MOUNT(pl) : pl) > 2.0f) {
-        uiappTrusted = false;
-        TG_INFO("input: a UI app is active while Arthur moves under control - that check is off for this session");
-    }
+    // A UI app can be active even at rest in free roam. Check whether the current movement control is available.
+    int move = PED::IS_PED_ON_MOUNT(pl) ? 3 : PED::IS_PED_IN_ANY_VEHICLE(pl, false) ? 5 : 1;
+    static const Hash map = game::hash("map"), satchel = game::hash("satchel");
+    bool menu = UIAPPS::IS_ANY_UIAPP_ACTIVE() && (!PAD::IS_CONTROL_ENABLED(0, g_moveControls[move]) ||
+                UIAPPS::IS_UIAPP_ACTIVE_BY_HASH(map) || UIAPPS::IS_UIAPP_ACTIVE_BY_HASH(satchel));
     const char* busy = HUD::IS_PAUSE_MENU_ACTIVE()                         ? "pause menu"
-                       : (uiapp && uiappTrusted)                           ? "a menu"
+                       : menu                                               ? "a menu"
                        : !PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()) ? "no control"
                        : PED::IS_PED_USING_ANY_SCENARIO(pl)                 ? "a scene (cooking, sitting)"
                                                                             : nullptr;
