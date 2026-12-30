@@ -46,7 +46,7 @@ struct Settings {
     bool traffic = true;       // riders, wagons and walkers in a corridor ahead: slow down and swerve (25.11)
     float trafficTtc = 3.0f, trafficSwerve = 30.0f;  // seconds to reach them that count; degrees of the swerve
     bool noBucking = true;     // the horse may not buck Arthur off while the autopilot rides
-    bool gpsLine = true;       // follow the game's GPS line (the red route to the waypoint) on horseback and in a wagon
+    bool gpsLine = true;       // follow the red route while riding or driving and use it for intermediate walking legs
     bool roads = true;         // legs along the road network when a road near Arthur heads to the target
     float roadReach = 40;      // a road this close counts as near
 };
@@ -290,6 +290,10 @@ static Vector3 nextLeg(const Vector3& from) {
     }
     Vector3 road;
     g_roadLeg = false;
+    if (g_mode == Mode::Foot && S.roads && S.gpsLine && !g_override && gpsline::walkingLeg(from, g_target, len, road)) {
+        TG_DEBUG("walking GPS leg %.1f %.1f (%.0f m from Arthur)", road.x, road.y, dist2d(road, from));
+        return road;
+    }
     if (S.roads && roadLeg(from, len, road)) {
         TG_DEBUG("road leg %.1f %.1f (%.0f m from Arthur)", road.x, road.y, dist2d(road, from));
         g_roadLeg = true;

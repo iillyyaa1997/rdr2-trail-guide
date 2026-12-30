@@ -78,6 +78,24 @@ static bool retrace(const Vector3& me) {
     return true;
 }
 
+// On foot the game handles the path between points. Walk just one leg of the current GPS route,
+// keeping the road height on bridges and leaving the continuous line follower off.
+bool walkingLeg(const Vector3& me, const Vector3& target, float length, Vector3& out) {
+    if (g_on) return false;
+    g_target = target;
+    if (!retrace(me)) return false;
+    float walked = dist2d(me, g_last);
+    while (walked + kStep <= std::min(length, kAhead) && dist2d(g_last, target) > 15.0f) {
+        Vector3 prev = g_last;
+        if (!walkStep()) break;
+        walked += dist2d(prev, g_last);
+    }
+    out = g_last;
+    stop();
+    float d = dist2d(me, out);
+    return d > 15.0f && d <= length;
+}
+
 static float aheadLength(const Vector3& me) {
     if (g_ahead.empty()) return 0.0f;
     float len = dist2d(me, g_ahead.front());
