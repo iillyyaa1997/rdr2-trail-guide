@@ -300,6 +300,8 @@ static Vector3 nextLeg(const Vector3& from) {
         if (MAP::_FIND_CLOSEST_GPS_POSITION(p.x, p.y, p.z, &road) && dist2d(road, p) < len * 0.5f) p = road;
     }
     p = withGround(p, from.z);
+    // A straight leg can land on a roof too. Search for a safe point at the floor level first.
+    if (g_mode == Mode::Foot) p = footDestination(p, from, false);
     // the end on ground a ped can stand on, out of the water
     Vector3 safe;
     if (PATH::GET_SAFE_COORD_FOR_PED(p.x, p.y, p.z, true, &safe, 0) && dist2d(safe, p) < len * 0.4f && !inWater(safe)) p = safe;
