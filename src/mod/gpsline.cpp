@@ -80,19 +80,29 @@ static bool retrace(const Vector3& me) {
 
 // On foot the game handles the path between points. Walk just one leg of the current GPS route,
 // keeping the road height on bridges and leaving the continuous line follower off.
-bool walkingLeg(const Vector3& me, const Vector3& target, float length, Vector3& out) {
+bool walkingLeg(const Vector3& me, const Vector3& target, float length, Vector3& out, bool& turn) {
+    turn = false;
     if (g_on) return false;
     g_target = target;
     if (!retrace(me)) return false;
+    const Vector3 start = g_last;
     float walked = dist2d(me, g_last);
+    out = g_last;
     while (walked + kStep <= std::min(length, kAhead) && dist2d(g_last, target) > 15.0f) {
-        Vector3 prev = g_last;
         // At the end of a short route, a turn back can land exactly halfway between two 12 m samples.
         // Count those midpoints as visited so the walking leg ends at the last point ahead.
         if (!walkStep(kReach)) break;
-        walked += dist2d(prev, g_last);
+        // Aim at the corner before a turn of more than 60 degrees. A diagonal shortcut across
+        // the block can lead through a shop door (the stable in Saint Denis).
+        float approach = dist2d(start, out);
+        float along = (out.x - start.x) * g_dir.x + (out.y - start.y) * g_dir.y;
+        if (approach > 15.0f && along < 0.5f * approach) {
+            turn = true;
+            break;
+        }
+        walked += dist2d(out, g_last);
+        out = g_last;
     }
-    out = g_last;
     stop();
     float d = dist2d(me, out);
     return d > 15.0f && d <= length;

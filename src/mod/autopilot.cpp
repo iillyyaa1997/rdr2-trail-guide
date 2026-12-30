@@ -248,6 +248,7 @@ static float g_legScale = 1.0f;  // shrinks after paths that are not found (a le
 static int g_detourUntil = 0;
 static float g_legStart = 0;     // the leg's length when it was set
 static bool g_roadLeg = false;   // the current leg runs along a road
+static bool g_walkTurn = false;  // finish walking to the corner before turning
 
 static bool inWater(const Vector3& p) {
     float w = 0;
@@ -255,7 +256,7 @@ static bool inWater(const Vector3& p) {
 }
 
 // Along the roads: from the road node nearest Arthur, step from node to node, each time the node that heads toward the
-// target (the game's road graph for wagons; the GPS line itself cannot be read). Stops when the road turns away from
+// target (the game's road graph for wagons). Stops when the road turns away from
 // the target; false when there is no road near or it does not lead our way for at least 40 m.
 static bool roadLeg(const Vector3& from, float len, Vector3& out) {
     Vector3 cur;
@@ -284,16 +285,23 @@ static bool roadLeg(const Vector3& from, float len, Vector3& out) {
 static Vector3 nextLeg(const Vector3& from) {
     float d = dist2d(from, g_target);
     float len = S.legLength * g_legScale;
-    if (S.legLength <= 0 || d <= len * 1.3f) {
+    bool direct = S.legLength <= 0 || d <= len * 1.3f;
+    g_walkTurn = false;
+    Vector3 road;
+    bool turn;
+    // On a short walk only use a corner that brings Arthur closer and is itself nearer than the waypoint.
+    if (g_mode == Mode::Foot && S.roads && S.gpsLine && !g_override && len > 0 && d > 30.0f &&
+        gpsline::walkingLeg(from, g_target, len, road, turn) &&
+        (!direct || (turn && dist2d(from, road) < d && dist2d(road, g_target) < d))) {
+        g_walkTurn = turn;
+        TG_DEBUG("walking GPS %s %.1f %.1f (%.0f m from Arthur)", turn ? "turn" : "leg", road.x, road.y, dist2d(road, from));
+        return road;
+    }
+    if (direct) {
         Vector3 goal = withGround(g_target, from.z);
         return g_mode == Mode::Foot ? footDestination(goal, from, false) : goal;
     }
-    Vector3 road;
     g_roadLeg = false;
-    if (g_mode == Mode::Foot && S.roads && S.gpsLine && !g_override && gpsline::walkingLeg(from, g_target, len, road)) {
-        TG_DEBUG("walking GPS leg %.1f %.1f (%.0f m from Arthur)", road.x, road.y, dist2d(road, from));
-        return road;
-    }
     if (S.roads && roadLeg(from, len, road)) {
         TG_DEBUG("road leg %.1f %.1f (%.0f m from Arthur)", road.x, road.y, dist2d(road, from));
         g_roadLeg = true;
@@ -1185,8 +1193,9 @@ void tick() {
     // legs: the next one when this one is nearly done
     float legLeft = dist2d(me, g_leg);
     bool detour = now() < g_detourUntil && legLeft > 8.0f;  // a detour runs to its end (or 20 s) before the next leg
-    // the next leg when this one is about two thirds done (short road legs must not be replaced at once, 18.11)
-    if (!gpsline::active() && S.legLength > 0 && !detour && legLeft < std::max(10.0f, g_legStart * 0.35f) && dist2d(g_leg, g_target) > 1.0f) {
+    // Usually start the next leg two thirds of the way there. At a sharp turn, stay on the street until the corner.
+    float reach = g_mode == Mode::Foot && g_walkTurn ? 7.0f : std::max(10.0f, g_legStart * 0.35f);
+    if (!gpsline::active() && S.legLength > 0 && !detour && legLeft < reach && dist2d(g_leg, g_target) > 1.0f) {
         g_legScale = std::min(1.0f, g_legScale * 1.5f);  // a leg done: longer again, step by step
         g_leg = nextLeg(me);
         g_best = dist2d(me, g_leg);
