@@ -300,6 +300,8 @@ struct Reins {
     float prevV = 0;
     int prevVAt = 0;
     int nextProbe = 0, blockedUntil = 0, blockedCap = 1;
+    int nextBridgeCheck = 0;
+    bool enteringBridge = false;
     int nextTraffic = 0, trafficUntil = 0, trafficCap = 3, trafficLogged = 0;  // oncoming riders, wagons, walkers (25.11)
     int trafficBrakeUntil = 0, crowdUntil = 0, trafficSeenAt = 0, trafficSteerAt = 0, trafficCappedAt = 0;
     int trafficLoggedCap = 3;
@@ -332,6 +334,34 @@ static void reinsReset() {
         kHorseSprint = MISC::GET_HASH_KEY("INPUT_HORSE_SPRINT");
         kHorseStop = MISC::GET_HASH_KEY("INPUT_HORSE_STOP");
     }
+}
+
+// The GPS line can run under a bridge. At Caliga Hall the same XY led to the water at the GPS
+// height and to the deck at the height of the nearest road node.
+static bool overWater(const Vector3& p, float* deckZ = nullptr) {
+    float water = 0;
+    if (!WATER::TEST_VERTICAL_PROBE_AGAINST_ALL_WATER(p.x, p.y, p.z + 10.0f, 0, &water)) return false;
+    float z = p.z;
+    Vector3 road;
+    if (PATH::GET_CLOSEST_VEHICLE_NODE(p.x, p.y, p.z, &road, 1, 3.0f, 0.0f) && dist2d(road, p) < 6.0f)
+        z = std::max(z, road.z);
+    if (z <= water + 0.5f) return false;
+    if (deckZ) *deckZ = z;
+    return true;
+}
+
+static Vector3 reinsTarget(int t) {
+    if (g_mode != Mode::Horse || !gpsline::active() || t < g_detourUntil) return g_leg;
+    Vector3 to = g_leg;
+    bool onDeck = overWater(g_leg, &to.z);
+    if (!onDeck || !R.enteringBridge) return to;
+
+    // A path ending just past the railing can squeeze through a fence gap. Ask for the next
+    // point on the deck so the path includes the turn from the road onto the bridge.
+    std::vector<Vector3> line;
+    gpsline::pointsAhead(line);
+    if (line.size() > 1 && overWater(line[1], &line[1].z)) return line[1];
+    return to;
 }
 
 static void reinsPath(Entity horse, const Vector3& from) {
@@ -368,7 +398,8 @@ static void reinsPath(Entity horse, const Vector3& from) {
         // the path for the horse's own body first (a man's path squeezes between trees where a galloping horse throws
         // Arthur, 18.11); after two misses one for Arthur on foot
         Entity who = (R.fails < 2 && ENTITY::IS_ENTITY_A_PED(horse)) ? horse : PLAYER::PLAYER_PED_ID();
-        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, g_leg.x, g_leg.y, g_leg.z, 0);
+        Vector3 to = reinsTarget(t);
+        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, to.x, to.y, to.z, 0);
         if (id <= 0) {  // the game's request slots are busy: try again shortly
             R.nextRequest = t + 1000;
         } else {
@@ -380,17 +411,45 @@ static void reinsPath(Entity horse, const Vector3& from) {
     }
 }
 
+// Even a short ride can cross a bridge. Check the road between GPS points as well as the points themselves.
+static bool bridgeAhead() {
+    std::vector<Vector3> line;
+    gpsline::pointsAhead(line);
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (overWater(line[i]) || (i && overWater(scale(add(line[i - 1], line[i]), 0.5f)))) return true;
+    }
+    return false;
+}
+
+// The six-metre GPS tolerance includes the banks beside a narrow bridge. Let the horse's path find
+// the entrance and keep its turns until we are close enough to follow the deck.
+static bool enteringBridge(const Vector3& hp) {
+    Vector3 road;
+    if (!MAP::_FIND_CLOSEST_GPS_POSITION(hp.x, hp.y, hp.z, &road) || dist2d(hp, road) < 2.0f) return false;
+    return overWater(road) || overWater(g_leg) || overWater(scale(add(road, g_leg), 0.5f));
+}
+
 static void reinsDrive(Entity horse, Mode mode) {
     Vector3 hp = pos(horse);
+    int t = now();
+    bool nearLeg = gpsline::active() && dist2d(hp, g_leg) < 25.0f;
+    if (mode == Mode::Horse && t >= R.nextBridgeCheck) {
+        R.nextBridgeCheck = t + 100;
+        bool entering = nearLeg && enteringBridge(hp);
+        // A turn back onto the road can leave the previous path aiming away from the bridge for a full repath interval.
+        if (entering && !R.enteringBridge) R.nextRequest = t;
+        R.enteringBridge = entering;
+    }
     // on the GPS line (a road): straight at the next line point; off it (the start in a town, 18.11 Strawberry: the horse
     // stood against a fence 18 m from the road) or after a miss, a navmesh path to that point
-    if (gpsline::active() && gpsline::onLine(hp) && dist2d(hp, g_leg) < 25.0f && g_tries == 0 && now() >= g_detourUntil) {
+    if (nearLeg && !R.enteringBridge && gpsline::onLine(hp) && g_tries == 0 && t >= g_detourUntil) {
         R.pts = {g_leg};
         R.idx = 0;
     } else {
         reinsPath(horse, hp);
     }
-    while (R.idx + 1 < R.pts.size() && dist2d(hp, R.pts[R.idx]) < S.pointReach) ++R.idx;
+    float pointReach = R.enteringBridge ? std::min(1.5f, S.pointReach) : S.pointReach;
+    while (R.idx + 1 < R.pts.size() && dist2d(hp, R.pts[R.idx]) < pointReach) ++R.idx;
     Vector3 aim = R.pts.empty() ? g_leg : R.pts[R.idx];
     R.want = headingTo(hp, aim);
     float pathHeading = R.want;
@@ -590,7 +649,6 @@ static void reinsDrive(Entity horse, Mode mode) {
     }
     PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseLR, lr);
     PAD::SET_CONTROL_VALUE_NEXT_FRAME(0, kHorseUD, ud);
-    int t = now();
     if (t < R.backUntil) {  // stuck: back away a little before the detour
         lr = 0;
         ud = 1.0f;
@@ -644,6 +702,7 @@ static void reinsDrive(Entity horse, Mode mode) {
         }
     }
     bool blockedAhead = t < R.blockedUntil;
+    if (R.enteringBridge && step > 1) step = 1;
     if (t < R.trafficUntil && step > R.trafficCap && mode != Mode::Wagon) step = R.trafficCap;
     if (t < R.crowdUntil && step > 2 && mode != Mode::Wagon) step = 2;
     if (t < R.trafficUntil && mode == Mode::Wagon) step = 0;
@@ -823,6 +882,7 @@ static void begin(Mode m, const Vector3& target) {
     }
     g_target = target;
     g_legScale = 1.0f;
+    g_detourUntil = 0;
     g_leg = nextLeg(pos(pl));
     g_legStart = dist2d(pos(pl), g_leg);
     g_health = ENTITY::GET_ENTITY_HEALTH(pl);
@@ -958,9 +1018,15 @@ static void lineTick() {
     Ped pl = player();
     Vector3 me = pos(pl);
     if (!gpsline::active()) {
-        if (now() < g_nextLineTry || !lineWanted() || dist2d(me, g_target) < 60.0f) return;
+        if (now() < g_nextLineTry || !lineWanted()) return;
+        bool shortRide = dist2d(me, g_target) < 60.0f;
+        if (shortRide && (g_mode != Mode::Horse || S.method[int(g_mode)] != 5)) return;
         g_nextLineTry = now() + 5000;
         if (!gpsline::start(me, g_target)) return;
+        if (shortRide && !bridgeAhead()) {
+            gpsline::stop();
+            return;
+        }
         reinsReset();
     }
     gpsline::tick(me);
@@ -1121,6 +1187,7 @@ void tick() {
             g_target = withGround(w, pos(pl).z);
             gpsline::stop();
             g_nextLineTry = 0;
+            g_detourUntil = 0;
             g_leg = nextLeg(pos(pl));
             g_best = dist2d(pos(pl), g_leg);
             g_legStart = g_best;
