@@ -46,7 +46,7 @@ struct Settings {
     bool traffic = true;       // riders, wagons and walkers in a corridor ahead: slow down and swerve (25.11)
     float trafficTtc = 3.0f, trafficSwerve = 30.0f;  // seconds to reach them that count; degrees of the swerve
     bool noBucking = true;     // the horse may not buck Arthur off while the autopilot rides
-    bool gpsLine = true;       // follow the game's GPS line (the red route to the waypoint) on horseback and in a wagon
+    bool gpsLine = true;       // follow the red route while riding or driving and use it for intermediate walking legs
     bool roads = true;         // legs along the road network when a road near Arthur heads to the target
     float roadReach = 40;      // a road this close counts as near
 };
@@ -139,6 +139,7 @@ void init(const KvFile& ini) {
 // ------------------------------------------------------------------------------------------------ state
 static Mode g_mode = Mode::Off;
 static bool g_override = false;
+static bool g_finishingWalk = false;
 static bool g_routeMode = false;  // riding a job's GPS route that has no waypoint (25.11: a prisoner to the sheriff)
 static Vector3 g_target, g_leg;
 static Ped g_horse = 0;
@@ -218,12 +219,36 @@ static Vector3 withGround(Vector3 p, float fallbackZ) {
     return p;
 }
 
+// A ground query from above can hit a roof. For a destination inside a building, look below the
+// roof at the level of the nearest street without changing the waypoint's horizontal position.
+static Vector3 footDestination(Vector3 top, const Vector3& from, bool retry) {
+    Vector3 road;
+    // Search horizontally. Arthur may still be at the bottom of a hill below the destination.
+    bool nearRoad = PATH::GET_CLOSEST_VEHICLE_NODE(top.x, top.y, from.z, &road, 1, 0.0f, 0.0f)
+                    && dist2d(road, top) <= 30.0f;
+    float level = nearRoad ? road.z : from.z;
+    if (top.z <= level + 2.5f) return top;
+    float floor = 0;
+    bool found = MISC::GET_GROUND_Z_FOR_3D_COORD(top.x, top.y, level + 2.5f, &floor, false)
+                 && std::fabs(floor - level) <= 3.0f;
+    if (!found) floor = level;
+    int interior = INTERIOR::GET_INTERIOR_AT_COORDS(top.x, top.y, floor + 1.0f);
+    TG_DEBUG("foot: at %.2f %.2f surface %.2f, %s %.2f, floor %.2f found %d, interior %d, retry %d",
+             top.x, top.y, top.z, nearRoad ? "road" : "player", level, floor, int(found), interior, int(retry));
+    if (interior || (retry && nearRoad && found)) {
+        TG_INFO("foot: destination %.1f %.1f height %.2f -> %.2f (interior %d)", top.x, top.y, top.z, floor, interior);
+        top.z = floor;
+    }
+    return top;
+}
+
 // The next point to head for: the target itself, or (LegLength > 0) a point LegLength along the way, moved onto the
 // nearest road the game's GPS knows when that road is close to the line.
 static float g_legScale = 1.0f;  // shrinks after paths that are not found (a leg end across a river, 17.11)
 static int g_detourUntil = 0;
 static float g_legStart = 0;     // the leg's length when it was set
 static bool g_roadLeg = false;   // the current leg runs along a road
+static bool g_walkTurn = false;  // finish walking to the corner before turning
 
 static bool inWater(const Vector3& p) {
     float w = 0;
@@ -231,7 +256,7 @@ static bool inWater(const Vector3& p) {
 }
 
 // Along the roads: from the road node nearest Arthur, step from node to node, each time the node that heads toward the
-// target (the game's road graph for wagons; the GPS line itself cannot be read). Stops when the road turns away from
+// target (the game's road graph for wagons). Stops when the road turns away from
 // the target; false when there is no road near or it does not lead our way for at least 40 m.
 static bool roadLeg(const Vector3& from, float len, Vector3& out) {
     Vector3 cur;
@@ -260,8 +285,22 @@ static bool roadLeg(const Vector3& from, float len, Vector3& out) {
 static Vector3 nextLeg(const Vector3& from) {
     float d = dist2d(from, g_target);
     float len = S.legLength * g_legScale;
-    if (S.legLength <= 0 || d <= len * 1.3f) return withGround(g_target, from.z);
+    bool direct = S.legLength <= 0 || d <= len * 1.3f;
+    g_walkTurn = false;
     Vector3 road;
+    bool turn;
+    // On a short walk only use a corner that brings Arthur closer and is itself nearer than the waypoint.
+    if (g_mode == Mode::Foot && S.roads && S.gpsLine && !g_override && len > 0 && d > 30.0f &&
+        gpsline::walkingLeg(from, g_target, len, road, turn) &&
+        (!direct || (turn && dist2d(from, road) < d && dist2d(road, g_target) < d))) {
+        g_walkTurn = turn;
+        TG_DEBUG("walking GPS %s %.1f %.1f (%.0f m from Arthur)", turn ? "turn" : "leg", road.x, road.y, dist2d(road, from));
+        return road;
+    }
+    if (direct) {
+        Vector3 goal = withGround(g_target, from.z);
+        return g_mode == Mode::Foot ? footDestination(goal, from, false) : goal;
+    }
     g_roadLeg = false;
     if (S.roads && roadLeg(from, len, road)) {
         TG_DEBUG("road leg %.1f %.1f (%.0f m from Arthur)", road.x, road.y, dist2d(road, from));
@@ -275,6 +314,8 @@ static Vector3 nextLeg(const Vector3& from) {
         if (MAP::_FIND_CLOSEST_GPS_POSITION(p.x, p.y, p.z, &road) && dist2d(road, p) < len * 0.5f) p = road;
     }
     p = withGround(p, from.z);
+    // A straight leg can land on a roof too. Search for a safe point at the floor level first.
+    if (g_mode == Mode::Foot) p = footDestination(p, from, false);
     // the end on ground a ped can stand on, out of the water
     Vector3 safe;
     if (PATH::GET_SAFE_COORD_FOR_PED(p.x, p.y, p.z, true, &safe, 0) && dist2d(safe, p) < len * 0.4f && !inWater(safe)) p = safe;
@@ -793,6 +834,8 @@ static void issue() {
             }
             break;
         case Mode::Foot:
+            // A task queued and cleared on the same frame can still start after the arrival notice.
+            if (dist2d(pos(pl), g_target) <= S.arrive[m]) return;
             if (S.method[m] == 1) TASK::TASK_GO_TO_COORD_ANY_MEANS(pl, t.x, t.y, t.z, sp, 0, false, 0, -1.0f);
             else TASK::TASK_FOLLOW_NAV_MESH_TO_COORD(pl, t.x, t.y, t.z, sp, -1, S.arrive[m] * 0.5f, 0, 40000.0f);
             break;
@@ -811,6 +854,7 @@ static void collectThreats(std::vector<Ped>& out, float range);
 static void begin(Mode m, const Vector3& target) {
     Ped pl = player();
     g_mode = m;
+    g_finishingWalk = false;
     // started while already riding fast: keep that pace instead of reining a gallop back to a trot (19.11: «когда я
     // бегу на лошади, включаю автопилот, он как будто врезается куда-то»)
     if (m == Mode::Horse && alive(g_horse)) {
@@ -1061,6 +1105,8 @@ void tick() {
     } else {
         g_moveSince = 0;
     }
+    // The alternate walking task can try to take a passing coach.
+    if (g_mode == Mode::Foot && S.method[m] == 1 && PED::IS_PED_JACKING(pl)) return end("off");
     // still riding / driving the way it started
     Ped horse;
     Vehicle wagon;
@@ -1068,6 +1114,7 @@ void tick() {
     if (cur != g_mode) {
         if (g_mode == Mode::Horse) return end("thrown");
         if (g_mode == Mode::Wagon) return end("left_wagon");
+        if (cur == Mode::Off) return end("off");  // a passenger has nothing to steer, but can still have a walking task
         // started on foot and got on a horse or a wagon: carry on that way
         g_mode = cur;
         g_horse = horse;
@@ -1116,9 +1163,16 @@ void tick() {
     }
     if (!g_override && !g_routeMode) {
         Vector3 w;
-        if (!waypoint(w)) return end("waypoint_gone");
-        if (dist2d(w, g_target) > 5.0f) {
+        if (!waypoint(w)) {
+            // The game clears the marker at 10 m. Keep walking to the door even if the path bends away again.
+            if (g_mode != Mode::Foot || (!g_finishingWalk && dist2d(pos(pl), g_target) > 10.0f)) return end("waypoint_gone");
+            if (!g_finishingWalk) TG_DEBUG("foot: waypoint cleared near the destination, finishing the walk");
+            g_finishingWalk = true;
+        } else if (g_finishingWalk || dist2d(w, g_target) > (g_mode == Mode::Foot ? 0.1f : 5.0f)) {
+            // A small map edit can move a walking destination outside its arrival radius.
+            g_finishingWalk = false;
             g_target = withGround(w, pos(pl).z);
+            if (g_mode == Mode::Foot) g_legScale = 1.0f;
             gpsline::stop();
             g_nextLineTry = 0;
             g_leg = nextLeg(pos(pl));
@@ -1139,8 +1193,9 @@ void tick() {
     // legs: the next one when this one is nearly done
     float legLeft = dist2d(me, g_leg);
     bool detour = now() < g_detourUntil && legLeft > 8.0f;  // a detour runs to its end (or 20 s) before the next leg
-    // the next leg when this one is about two thirds done (short road legs must not be replaced at once, 18.11)
-    if (!gpsline::active() && S.legLength > 0 && !detour && legLeft < std::max(10.0f, g_legStart * 0.35f) && dist2d(g_leg, g_target) > 1.0f) {
+    // Usually start the next leg two thirds of the way there. At a sharp turn, stay on the street until the corner.
+    float reach = g_mode == Mode::Foot && g_walkTurn ? 7.0f : std::max(10.0f, g_legStart * 0.35f);
+    if (!gpsline::active() && S.legLength > 0 && !detour && legLeft < reach && dist2d(g_leg, g_target) > 1.0f) {
         g_legScale = std::min(1.0f, g_legScale * 1.5f);  // a leg done: longer again, step by step
         g_leg = nextLeg(me);
         g_best = dist2d(me, g_leg);
@@ -1158,9 +1213,29 @@ void tick() {
             g_tries = 0;
         }
     } else if (now() - g_bestAt > S.stuckMs) {
+        // A shop can take control mid-walk. Leave the menu to the player and keep the waypoint.
+        if (g_mode == Mode::Foot && UIAPPS::IS_UIAPP_ACTIVE_BY_HASH(hash("shop_menu"))) return end("shop_menu", false);
         if (++g_tries > S.stuckTries) return end("stuck");
         TG_INFO("no progress for %d ms (%.0f m left), try %d", S.stuckMs, legLeft, g_tries);
         g_bestAt = now();
+        if (g_mode == Mode::Foot) {
+            TG_INFO("foot: at %.1f %.1f %.1f to %.1f %.1f %.1f, speed %.2f desired %.2f, control %d, collision %d, task %d",
+                    me.x, me.y, me.z, g_leg.x, g_leg.y, g_leg.z, ENTITY::GET_ENTITY_SPEED(pl),
+                    TASK::GET_PED_DESIRED_MOVE_BLEND_RATIO(pl), PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()),
+                    ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(pl), TASK::GET_SCRIPT_TASK_STATUS(pl, hash(
+                    S.method[m] == 1 ? "SCRIPT_TASK_GO_TO_COORD_ANY_MEANS" : "SCRIPT_TASK_FOLLOW_NAV_MESH_TO_COORD"), true));
+            // If the route is missing or still being drawn, a long leg can land somewhere unreachable.
+            // Replan closer to Arthur instead of asking for the same point on every retry.
+            if (dist2d(g_leg, g_target) > 1.0f && g_legScale > 0.3f) {
+                g_legScale *= 0.5f;
+                g_leg = nextLeg(me);
+                g_legStart = g_best = dist2d(me, g_leg);
+                g_stuckPos = me;
+                TG_DEBUG("shorter walking leg %.1f %.1f (%.0f m from Arthur)", g_leg.x, g_leg.y, g_legStart);
+            } else {
+                g_leg = footDestination(g_leg, me, true);
+            }
+        }
         if (S.method[m] == 5 && g_mode != Mode::Foot) {
             // back away 1.5 s, then a detour 40 m off: 90° right, 90° left, 150° right, 150° left
             static const float kSides[4] = {-90.0f, 90.0f, -150.0f, 150.0f};

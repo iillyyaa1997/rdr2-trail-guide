@@ -35,15 +35,15 @@ static bool closest(const Vector3& p, Vector3& out) {
     return MAP::_FIND_CLOSEST_GPS_POSITION(p.x, p.y, p.z, &out) && (out.x != 0.0f || out.y != 0.0f);
 }
 
-static bool nearSeen(const Vector3& q) {
+static bool nearSeen(const Vector3& q, float spacing) {
     for (const Vector3& s : g_seen)
-        if (dist2d(s, q) < kStep * 0.5f) return true;
+        if (dist2d(s, q) < spacing) return true;
     return false;
 }
 
 // one step along the line: a guess kStep on from the walk's end (then turned 30°, 60° ... 180° either way, the line may
 // bend or set off away from the waypoint) snapped onto the line; the first snap that moves on to a spot not walked yet
-static bool walkStep() {
+static bool walkStep(float spacing = kStep * 0.5f) {
     static const float kTurns[] = {0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180};
     for (float a : kTurns) {
         float r = a * 0.0174533f, c = std::cos(r), s = std::sin(r);
@@ -51,7 +51,7 @@ static bool walkStep() {
         Vector3 q;
         if (!closest(guess, q)) return false;
         float m = dist2d(q, g_last);
-        if (m < kStep * 0.4f || nearSeen(q)) continue;
+        if (m < kStep * 0.4f || nearSeen(q, spacing)) continue;
         g_dir = Vector3((q.x - g_last.x) / m, (q.y - g_last.y) / m, 0.0f);
         g_last = q;
         g_seen.push_back(q);
@@ -76,6 +76,43 @@ static bool retrace(const Vector3& me) {
     g_seen.push_back(c);
     g_ahead.push_back(c);
     return true;
+}
+
+// On foot the game handles the path between points. Walk just one leg of the current GPS route,
+// keeping the road height on bridges and leaving the continuous line follower off.
+bool walkingLeg(const Vector3& me, const Vector3& target, float length, Vector3& out, bool& turn) {
+    turn = false;
+    if (g_on) return false;
+    g_target = target;
+    if (!retrace(me)) return false;
+    const Vector3 start = g_last;
+    // If we're already at the point on the line nearest the pin, sampling again can only
+    // send us back the way we came. Let the usual road or cross-country leg take over.
+    Vector3 end;
+    if (closest(target, end) && dist2d(start, end) < kReach) {
+        stop();
+        return false;
+    }
+    float walked = dist2d(me, g_last);
+    out = g_last;
+    while (walked + kStep <= std::min(length, kAhead) && dist2d(g_last, target) > 15.0f) {
+        // At the end of a short route, a turn back can land exactly halfway between two 12 m samples.
+        // Count those midpoints as visited so the walking leg ends at the last point ahead.
+        if (!walkStep(kReach)) break;
+        // Aim at the corner before a turn of more than 60 degrees. A diagonal shortcut across
+        // the block can lead through a shop door (the stable in Saint Denis).
+        float approach = dist2d(start, out);
+        float along = (out.x - start.x) * g_dir.x + (out.y - start.y) * g_dir.y;
+        if (approach > 15.0f && along < 0.5f * approach) {
+            turn = true;
+            break;
+        }
+        walked += dist2d(out, g_last);
+        out = g_last;
+    }
+    stop();
+    float d = dist2d(me, out);
+    return d > 15.0f && d <= length;
 }
 
 static float aheadLength(const Vector3& me) {
