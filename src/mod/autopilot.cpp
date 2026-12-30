@@ -1213,6 +1213,8 @@ void tick() {
             g_tries = 0;
         }
     } else if (now() - g_bestAt > S.stuckMs) {
+        // A shop can take control mid-walk. Leave the menu to the player and keep the waypoint.
+        if (g_mode == Mode::Foot && UIAPPS::IS_UIAPP_ACTIVE_BY_HASH(hash("shop_menu"))) return end("shop_menu", false);
         if (++g_tries > S.stuckTries) return end("stuck");
         TG_INFO("no progress for %d ms (%.0f m left), try %d", S.stuckMs, legLeft, g_tries);
         g_bestAt = now();
