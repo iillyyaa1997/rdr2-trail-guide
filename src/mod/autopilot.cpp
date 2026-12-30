@@ -1146,7 +1146,8 @@ void tick() {
     if (!g_override && !g_routeMode) {
         Vector3 w;
         if (!waypoint(w)) return end("waypoint_gone");
-        if (dist2d(w, g_target) > 5.0f) {
+        // A small map edit can move a walking destination outside its arrival radius.
+        if (dist2d(w, g_target) > (g_mode == Mode::Foot ? 0.1f : 5.0f)) {
             g_target = withGround(w, pos(pl).z);
             gpsline::stop();
             g_nextLineTry = 0;
