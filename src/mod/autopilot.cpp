@@ -223,8 +223,9 @@ static Vector3 withGround(Vector3 p, float fallbackZ) {
 // roof at the level of the nearest street without changing the waypoint's horizontal position.
 static Vector3 footDestination(Vector3 top, const Vector3& from, bool retry) {
     Vector3 road;
-    bool nearRoad = PATH::GET_CLOSEST_VEHICLE_NODE(top.x, top.y, from.z, &road, 1, 3.0f, 0.0f)
-                && dist2d(road, top) <= 30.0f;
+    // Search horizontally. Arthur may still be at the bottom of a hill below the destination.
+    bool nearRoad = PATH::GET_CLOSEST_VEHICLE_NODE(top.x, top.y, from.z, &road, 1, 0.0f, 0.0f)
+                    && dist2d(road, top) <= 30.0f;
     float level = nearRoad ? road.z : from.z;
     if (top.z <= level + 2.5f) return top;
     float floor = 0;
