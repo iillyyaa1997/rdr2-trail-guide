@@ -1092,6 +1092,8 @@ void tick() {
     } else {
         g_moveSince = 0;
     }
+    // The alternate walking task can try to take a passing coach.
+    if (g_mode == Mode::Foot && S.method[m] == 1 && PED::IS_PED_JACKING(pl)) return end("off");
     // still riding / driving the way it started
     Ped horse;
     Vehicle wagon;
@@ -1099,6 +1101,7 @@ void tick() {
     if (cur != g_mode) {
         if (g_mode == Mode::Horse) return end("thrown");
         if (g_mode == Mode::Wagon) return end("left_wagon");
+        if (cur == Mode::Off) return end("off");  // a passenger has nothing to steer, but can still have a walking task
         // started on foot and got on a horse or a wagon: carry on that way
         g_mode = cur;
         g_horse = horse;
