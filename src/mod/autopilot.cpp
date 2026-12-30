@@ -218,6 +218,28 @@ static Vector3 withGround(Vector3 p, float fallbackZ) {
     return p;
 }
 
+// A ground query from above can hit a roof. For a destination inside a building, look below the
+// roof at the level of the nearest street without changing the waypoint's horizontal position.
+static Vector3 footDestination(Vector3 top, const Vector3& from, bool retry) {
+    Vector3 road;
+    bool nearRoad = PATH::GET_CLOSEST_VEHICLE_NODE(top.x, top.y, from.z, &road, 1, 3.0f, 0.0f)
+                && dist2d(road, top) <= 30.0f;
+    float level = nearRoad ? road.z : from.z;
+    if (top.z <= level + 2.5f) return top;
+    float floor = 0;
+    bool found = MISC::GET_GROUND_Z_FOR_3D_COORD(top.x, top.y, level + 2.5f, &floor, false)
+                 && std::fabs(floor - level) <= 3.0f;
+    if (!found) floor = level;
+    int interior = INTERIOR::GET_INTERIOR_AT_COORDS(top.x, top.y, floor + 1.0f);
+    TG_DEBUG("foot: at %.2f %.2f surface %.2f, %s %.2f, floor %.2f found %d, interior %d, retry %d",
+             top.x, top.y, top.z, nearRoad ? "road" : "player", level, floor, int(found), interior, int(retry));
+    if (interior || (retry && nearRoad && found)) {
+        TG_INFO("foot: destination %.1f %.1f height %.2f -> %.2f (interior %d)", top.x, top.y, top.z, floor, interior);
+        top.z = floor;
+    }
+    return top;
+}
+
 // The next point to head for: the target itself, or (LegLength > 0) a point LegLength along the way, moved onto the
 // nearest road the game's GPS knows when that road is close to the line.
 static float g_legScale = 1.0f;  // shrinks after paths that are not found (a leg end across a river, 17.11)
@@ -260,7 +282,10 @@ static bool roadLeg(const Vector3& from, float len, Vector3& out) {
 static Vector3 nextLeg(const Vector3& from) {
     float d = dist2d(from, g_target);
     float len = S.legLength * g_legScale;
-    if (S.legLength <= 0 || d <= len * 1.3f) return withGround(g_target, from.z);
+    if (S.legLength <= 0 || d <= len * 1.3f) {
+        Vector3 goal = withGround(g_target, from.z);
+        return g_mode == Mode::Foot ? footDestination(goal, from, false) : goal;
+    }
     Vector3 road;
     g_roadLeg = false;
     if (S.roads && roadLeg(from, len, road)) {
@@ -1161,6 +1186,14 @@ void tick() {
         if (++g_tries > S.stuckTries) return end("stuck");
         TG_INFO("no progress for %d ms (%.0f m left), try %d", S.stuckMs, legLeft, g_tries);
         g_bestAt = now();
+        if (g_mode == Mode::Foot) {
+            TG_INFO("foot: at %.1f %.1f %.1f to %.1f %.1f %.1f, speed %.2f desired %.2f, control %d, collision %d, task %d",
+                    me.x, me.y, me.z, g_leg.x, g_leg.y, g_leg.z, ENTITY::GET_ENTITY_SPEED(pl),
+                    TASK::GET_PED_DESIRED_MOVE_BLEND_RATIO(pl), PLAYER::IS_PLAYER_CONTROL_ON(PLAYER::PLAYER_ID()),
+                    ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(pl), TASK::GET_SCRIPT_TASK_STATUS(pl, hash(
+                    S.method[m] == 1 ? "SCRIPT_TASK_GO_TO_COORD_ANY_MEANS" : "SCRIPT_TASK_FOLLOW_NAV_MESH_TO_COORD"), true));
+            g_leg = footDestination(g_leg, me, true);
+        }
         if (S.method[m] == 5 && g_mode != Mode::Foot) {
             // back away 1.5 s, then a detour 40 m off: 90° right, 90° left, 150° right, 150° left
             static const float kSides[4] = {-90.0f, 90.0f, -150.0f, 150.0f};
