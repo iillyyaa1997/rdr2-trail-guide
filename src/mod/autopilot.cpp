@@ -350,6 +350,20 @@ static bool overWater(const Vector3& p, float* deckZ = nullptr) {
     return true;
 }
 
+static Vector3 reinsTarget(int t) {
+    if (g_mode != Mode::Horse || !gpsline::active() || t < g_detourUntil) return g_leg;
+    Vector3 to = g_leg;
+    bool onDeck = overWater(g_leg, &to.z);
+    if (!onDeck || !R.enteringBridge) return to;
+
+    // A path ending just past the railing can squeeze through a fence gap. Ask for the next
+    // point on the deck so the path includes the turn from the road onto the bridge.
+    std::vector<Vector3> line;
+    gpsline::pointsAhead(line);
+    if (line.size() > 1 && overWater(line[1], &line[1].z)) return line[1];
+    return to;
+}
+
 static void reinsPath(Entity horse, const Vector3& from) {
     int t = now();
     if (R.request) {
@@ -384,9 +398,8 @@ static void reinsPath(Entity horse, const Vector3& from) {
         // the path for the horse's own body first (a man's path squeezes between trees where a galloping horse throws
         // Arthur, 18.11); after two misses one for Arthur on foot
         Entity who = (R.fails < 2 && ENTITY::IS_ENTITY_A_PED(horse)) ? horse : PLAYER::PLAYER_PED_ID();
-        float z = g_leg.z;
-        if (g_mode == Mode::Horse && gpsline::active() && t >= g_detourUntil) overWater(g_leg, &z);
-        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, g_leg.x, g_leg.y, z, 0);
+        Vector3 to = reinsTarget(t);
+        int id = PATH::NAVMESH_REQUEST_PATH(who, from.x, from.y, from.z, to.x, to.y, to.z, 0);
         if (id <= 0) {  // the game's request slots are busy: try again shortly
             R.nextRequest = t + 1000;
         } else {
