@@ -139,6 +139,7 @@ void init(const KvFile& ini) {
 // ------------------------------------------------------------------------------------------------ state
 static Mode g_mode = Mode::Off;
 static bool g_override = false;
+static bool g_finishingWalk = false;
 static bool g_routeMode = false;  // riding a job's GPS route that has no waypoint (25.11: a prisoner to the sheriff)
 static Vector3 g_target, g_leg;
 static Ped g_horse = 0;
@@ -840,6 +841,7 @@ static void collectThreats(std::vector<Ped>& out, float range);
 static void begin(Mode m, const Vector3& target) {
     Ped pl = player();
     g_mode = m;
+    g_finishingWalk = false;
     // started while already riding fast: keep that pace instead of reining a gallop back to a trot (19.11: «когда я
     // бегу на лошади, включаю автопилот, он как будто врезается куда-то»)
     if (m == Mode::Horse && alive(g_horse)) {
@@ -1145,9 +1147,14 @@ void tick() {
     }
     if (!g_override && !g_routeMode) {
         Vector3 w;
-        if (!waypoint(w)) return end("waypoint_gone");
-        // A small map edit can move a walking destination outside its arrival radius.
-        if (dist2d(w, g_target) > (g_mode == Mode::Foot ? 0.1f : 5.0f)) {
+        if (!waypoint(w)) {
+            // The game clears the marker at 10 m. Keep walking to the door even if the path bends away again.
+            if (g_mode != Mode::Foot || (!g_finishingWalk && dist2d(pos(pl), g_target) > 10.0f)) return end("waypoint_gone");
+            if (!g_finishingWalk) TG_DEBUG("foot: waypoint cleared near the destination, finishing the walk");
+            g_finishingWalk = true;
+        } else if (g_finishingWalk || dist2d(w, g_target) > (g_mode == Mode::Foot ? 0.1f : 5.0f)) {
+            // A small map edit can move a walking destination outside its arrival radius.
+            g_finishingWalk = false;
             g_target = withGround(w, pos(pl).z);
             gpsline::stop();
             g_nextLineTry = 0;
