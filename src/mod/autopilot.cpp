@@ -387,6 +387,16 @@ static bool overWater(const Vector3& p) {
     return WATER::TEST_VERTICAL_PROBE_AGAINST_ALL_WATER(p.x, p.y, p.z + 10.0f, 0, &water) && p.z > water + 0.5f;
 }
 
+// Even a short ride can cross a bridge. Check the road between GPS points as well as the points themselves.
+static bool bridgeAhead() {
+    std::vector<Vector3> line;
+    gpsline::pointsAhead(line);
+    for (size_t i = 0; i < line.size(); ++i) {
+        if (overWater(line[i]) || (i && overWater(scale(add(line[i - 1], line[i]), 0.5f)))) return true;
+    }
+    return false;
+}
+
 // The six-metre GPS tolerance includes the banks beside a narrow bridge. Let the horse's path find
 // the entrance and keep its turns until we are close enough to follow the deck.
 static bool enteringBridge(const Vector3& hp) {
@@ -980,9 +990,15 @@ static void lineTick() {
     Ped pl = player();
     Vector3 me = pos(pl);
     if (!gpsline::active()) {
-        if (now() < g_nextLineTry || !lineWanted() || dist2d(me, g_target) < 60.0f) return;
+        if (now() < g_nextLineTry || !lineWanted()) return;
+        bool shortRide = dist2d(me, g_target) < 60.0f;
+        if (shortRide && (g_mode != Mode::Horse || S.method[int(g_mode)] != 5)) return;
         g_nextLineTry = now() + 5000;
         if (!gpsline::start(me, g_target)) return;
+        if (shortRide && !bridgeAhead()) {
+            gpsline::stop();
+            return;
+        }
         reinsReset();
     }
     gpsline::tick(me);
