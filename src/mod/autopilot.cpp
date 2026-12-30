@@ -820,6 +820,8 @@ static void issue() {
             }
             break;
         case Mode::Foot:
+            // A task queued and cleared on the same frame can still start after the arrival notice.
+            if (dist2d(pos(pl), g_target) <= S.arrive[m]) return;
             if (S.method[m] == 1) TASK::TASK_GO_TO_COORD_ANY_MEANS(pl, t.x, t.y, t.z, sp, 0, false, 0, -1.0f);
             else TASK::TASK_FOLLOW_NAV_MESH_TO_COORD(pl, t.x, t.y, t.z, sp, -1, S.arrive[m] * 0.5f, 0, 40000.0f);
             break;
