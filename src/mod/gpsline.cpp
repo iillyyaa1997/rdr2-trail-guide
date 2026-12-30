@@ -86,6 +86,13 @@ bool walkingLeg(const Vector3& me, const Vector3& target, float length, Vector3&
     g_target = target;
     if (!retrace(me)) return false;
     const Vector3 start = g_last;
+    // If we're already at the point on the line nearest the pin, sampling again can only
+    // send us back the way we came. Let the usual road or cross-country leg take over.
+    Vector3 end;
+    if (closest(target, end) && dist2d(start, end) < kReach) {
+        stop();
+        return false;
+    }
     float walked = dist2d(me, g_last);
     out = g_last;
     while (walked + kStep <= std::min(length, kAhead) && dist2d(g_last, target) > 15.0f) {
