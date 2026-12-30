@@ -844,6 +844,7 @@ static void begin(Mode m, const Vector3& target) {
     }
     g_target = target;
     g_legScale = 1.0f;
+    g_detourUntil = 0;
     g_leg = nextLeg(pos(pl));
     g_legStart = dist2d(pos(pl), g_leg);
     g_health = ENTITY::GET_ENTITY_HEALTH(pl);
@@ -1142,6 +1143,7 @@ void tick() {
             g_target = withGround(w, pos(pl).z);
             gpsline::stop();
             g_nextLineTry = 0;
+            g_detourUntil = 0;
             g_leg = nextLeg(pos(pl));
             g_best = dist2d(pos(pl), g_leg);
             g_legStart = g_best;
